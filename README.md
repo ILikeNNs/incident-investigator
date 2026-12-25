@@ -2,15 +2,15 @@
 
 When a CloudWatch alarm fires, a crew of AI agents investigates it. They read the logs, metrics and recent changes, find the likely root cause and draft a postmortem for an engineer to review. They never change anything themselves.
 
-> **Status: in progress.** The demo app, the fault tests and the investigation tools work. The agents are next.
+> **Status: in progress.** The demo app, the investigation tools and the agents work on recorded incidents. Runbooks and hosting are next.
 
 | Part | State |
 |---|---|
 | Restricted AWS access | Done |
 | Demo app with 10 injectable faults and a false alarm | Done |
 | Read-only investigation tools | Done |
-| Agents: log analyst, metrics analyst, change detective, postmortem writer | Next |
-| Runbooks in a Bedrock Knowledge Base | Planned |
+| Agents: log analyst, metrics analyst, change detective, postmortem writer | Done |
+| Runbooks in a Bedrock Knowledge Base | Next |
 | Hosting on AgentCore Runtime, started by the alarm | Planned |
 | Evaluation: how often does the crew find the injected fault? | Planned |
 
@@ -59,6 +59,27 @@ The agents can only look at a shop through six read-only tools:
 - **Private data stays out:** AWS account IDs are replaced in every result, and IP addresses and access key IDs from CloudTrail are left out.
 - **Works offline:** all AWS reads sit behind one interface, so the tests replay recordings of real faults.
 
+## The agents
+
+Three specialists work at the same time and don't see each other's reports. The writer then weighs their reports against each other, and can look up any tool result to check a claim.
+
+Code checks the agents' answers, so nothing depends on their word alone:
+
+- **Evidence:** a finding that cites no tool result, or one that doesn't exist, is sent back once. If it's still wrong, a specialist's finding is dropped, and a postmortem is marked as low confidence with the failed checks listed.
+- **Confidence:** "high" needs evidence from at least two specialists, and blaming a change needs a cited change. Otherwise the code lowers the confidence and the report says why.
+- **Failures:** if a specialist fails, the others carry on and the report says what is missing.
+- **Limits:** each agent has a cap on turns, time and tokens.
+
+First results on three recorded faults, with OpenAI models and three runs each:
+
+| Recorded fault | Cause, resource and "caused by a change" all correct |
+|---|---|
+| Release that crashes on some orders | 3 of 3 |
+| Function timeout cut to 1 second | 3 of 3 |
+| Payment provider down, 20 seconds after a harmless release | 3 of 3 |
+
+The instructions were tuned on these same three recordings, so this shows that the crew works, not how accurate it is. The evaluation will measure that on faults the agents have never seen.
+
 ## Try it
 
 You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the AWS CLI 2.32 or later. The region is `eu-west-1`.
@@ -86,7 +107,13 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
    uv run --no-project python -m lab prove timeout --rounds 1
    ```
 
-4. Remove the shop and the payment provider:
+4. Run the crew on a recorded incident. This needs an OpenAI key in `OPENAI_API_KEY` but no AWS account, and costs about $0.10:
+
+   ```
+   uv run --no-project python -m crew tests/recordings/payment-down.json.gz
+   ```
+
+5. Remove the shop and the payment provider:
 
    ```
    uv run --no-project python -m lab delete --all
@@ -98,7 +125,7 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
 
 | Path | Contents |
 |---|---|
-| `crew/` | The investigation tools, and the live and recorded data behind them |
+| `crew/` | The agents, their tools and checks, and the live and recorded data behind them |
 | `demo_app/` | The orders service |
 | `infra/` | CloudFormation templates for access, the shop and the payment provider |
 | `lab/` | Deploys shops, sends traffic, injects faults and restores the shop |

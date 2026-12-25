@@ -32,6 +32,15 @@ def test_timeout():
     assert box.check_settings()["differences"] == [{"setting": "function.timeout_seconds", "expected": 10, "current": 1}]
 
 
+def test_payment_down():
+    box = tools("payment-down")
+    assert any('"provider_status": 503' in pattern["example"] for pattern in box.find_log_patterns()["patterns"])
+    assert max(box.read_metric("payment_failures")["values"].values()) >= 5
+    assert box.check_settings()["differences"] == []
+    newest = box.list_deployments()["versions"][0]  # the harmless release before the outage
+    assert newest["live"] and newest["changed"] == ["code"]
+
+
 @pytest.mark.parametrize("path", sorted(RECORDINGS.glob("*.json.gz")), ids=lambda path: path.name)
 def test_recordings_hold_no_private_data(path):
     text = gzip.decompress(path.read_bytes()).decode()

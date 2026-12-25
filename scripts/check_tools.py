@@ -74,10 +74,13 @@ EXPECTED = {
 }
 
 
-def check(shop: Shop, traffic: Traffic, telemetry: AwsTelemetry, name: str, recording: bool) -> dict:
+def check(shop: Shop, traffic: Traffic, telemetry: AwsTelemetry, name: str, recording: bool, distract: bool) -> dict:
     expected = json.loads(json.dumps(EXPECTED[name].__dict__).replace("{shop}", shop.name))
     if wait_until(lambda: is_healthy(shop, traffic), 420) is None:
         raise RuntimeError(f"{shop.name} is not healthy")
+    if distract:
+        shop.release()
+        time.sleep(20)
     injected = datetime.now(UTC)
     try:
         FAULTS[name].inject(shop)
@@ -140,6 +143,7 @@ def main() -> int:
     parser.add_argument("--profile", default="incident-investigator-dev")
     parser.add_argument("--shop", type=int, default=1)
     parser.add_argument("--record", nargs="*", default=[], metavar="fault")
+    parser.add_argument("--distract", action="store_true", help="publish a harmless release 20 seconds before each fault")
     args = parser.parse_args()
     session = boto3.Session(profile_name=args.profile, region_name=REGION)
     shop = Shop(session, args.shop)
@@ -149,7 +153,7 @@ def main() -> int:
     with Traffic(session, shop) as traffic:
         for name in args.faults:
             try:
-                result = check(shop, traffic, telemetry, name, name in args.record)
+                result = check(shop, traffic, telemetry, name, name in args.record, args.distract)
             except RuntimeError as error:
                 say(f"FAIL {name}: {error}")
                 failed = True
