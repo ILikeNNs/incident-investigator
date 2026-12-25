@@ -2,14 +2,14 @@
 
 When a CloudWatch alarm fires, a crew of AI agents investigates it. They read the logs, metrics and recent changes, find the likely root cause and draft a postmortem for an engineer to review. They never change anything themselves.
 
-> **Status: in progress.** The demo app and the fault tests work. The agents are next.
+> **Status: in progress.** The demo app, the fault tests and the investigation tools work. The agents are next.
 
 | Part | State |
 |---|---|
 | Restricted AWS access | Done |
 | Demo app with 10 injectable faults and a false alarm | Done |
-| Read-only investigation tools | Next |
-| Agents: log analyst, metrics analyst, change detective, postmortem writer | Planned |
+| Read-only investigation tools | Done |
+| Agents: log analyst, metrics analyst, change detective, postmortem writer | Next |
 | Runbooks in a Bedrock Knowledge Base | Planned |
 | Hosting on AgentCore Runtime, started by the alarm | Planned |
 | Evaluation: how often does the crew find the injected fault? | Planned |
@@ -40,6 +40,24 @@ Each fault was injected three times under steady traffic, and raised the right a
 | Timeout too short, too little memory, wrong table name, table deleted | About 1 minute |
 | Payment provider down or slow, defective release, concurrency set to 0, database write limit | 1 to 2 minutes |
 | Write permission removed | About 5 minutes, because AWS applies IAM changes with a delay |
+
+## The investigation tools
+
+The agents can only look at a shop through six read-only tools:
+
+| Tool | What it returns |
+|---|---|
+| `find_log_patterns` | Similar log lines grouped together, with counts and first and last time |
+| `search_logs` | Log lines that contain an exact text |
+| `read_metric` | One of 11 approved metrics, minute by minute |
+| `list_changes` | Who changed what, from CloudTrail |
+| `list_deployments` | Published versions, and what each one changed |
+| `check_settings` | Current settings that differ from the CloudFormation template |
+
+- **Tested on real faults:** `scripts/check_tools.py` breaks a shop in all 11 ways and compares what the tools report with what was really changed. Every tool reported every case correctly.
+- **Faster than CloudTrail:** CloudTrail can be up to 15 minutes late. `check_settings` read the current settings in about 5 seconds, and found all seven faults that change a setting before CloudTrail showed them.
+- **Private data stays out:** AWS account IDs are replaced in every result, and IP addresses and access key IDs from CloudTrail are left out.
+- **Works offline:** all AWS reads sit behind one interface, so the tests replay recordings of real faults.
 
 ## Try it
 
@@ -80,8 +98,10 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
 
 | Path | Contents |
 |---|---|
+| `crew/` | The investigation tools, and the live and recorded data behind them |
 | `demo_app/` | The orders service |
 | `infra/` | CloudFormation templates for access, the shop and the payment provider |
 | `lab/` | Deploys shops, sends traffic, injects faults and restores the shop |
 | `scripts/check_models.py` | Checks that Strands can drive the chosen models with tools and structured output |
-| `tests/` | Unit tests |
+| `scripts/check_tools.py` | Breaks a shop in every way and checks what the tools report |
+| `tests/` | Unit tests, and recordings of real faults |

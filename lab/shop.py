@@ -164,7 +164,9 @@ class Shop:
     def restore(self) -> None:
         """Undo every fault, whichever one was injected. Safe to run at any time, also after a crash."""
         self.set_provider("normal")
-        self.functions.delete_function_concurrency(FunctionName=self.function)
+        # Change only what differs. Needless calls would show up in CloudTrail as changes.
+        if "ReservedConcurrentExecutions" in self.functions.get_function_concurrency(FunctionName=self.function):
+            self.functions.delete_function_concurrency(FunctionName=self.function)
         self.set_table_actions(TABLE_ACTIONS)
         self._restore_table()
 
