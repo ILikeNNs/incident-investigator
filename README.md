@@ -211,3 +211,7 @@ More commands: `python -m lab --help` breaks and restores shops by hand, and `py
 | `scripts/check_models.py` | Checks that Strands can drive the chosen models with tools and structured output |
 | `scripts/check_tools.py` | Breaks a shop in every way and checks what the tools report |
 | `tests/` | Unit tests, template checks, and recordings of real faults |
+
+## License
+
+[MIT](LICENSE)
