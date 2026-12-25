@@ -106,14 +106,26 @@ async def _bedrock(model_id: str, meter: Meter, profile: str | None):
     yield model
 
 
+def _openai_key() -> str:
+    """From Secrets Manager when hosted, otherwise from the environment. It is only ever kept in memory."""
+    if secret := os.environ.get("OPENAI_SECRET"):
+        import boto3
+
+        key = boto3.client("secretsmanager", region_name=REGION).get_secret_value(SecretId=secret)["SecretString"]
+    else:
+        key = os.environ.get("OPENAI_API_KEY", "")
+    if not key.strip():
+        raise RuntimeError("the OpenAI key is not set")
+    return key.strip()
+
+
 @asynccontextmanager
 async def _openai(model_id: str, meter: Meter, profile: str | None):
     """OpenAI through the Responses API, which its reasoning models need for tool use."""
     import openai
     from strands.models.openai_responses import OpenAIResponsesModel
 
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise RuntimeError("OPENAI_API_KEY is not set")
+    key = _openai_key()
 
     class Model(Metered, OpenAIResponsesModel):
         pass
@@ -129,7 +141,7 @@ async def _openai(model_id: str, meter: Meter, profile: str | None):
 
     http = openai.DefaultAsyncHttpxClient(event_hooks={"request": [sent], "response": [answered]})
     # One client for the whole run: Strands would otherwise close it after each request.
-    async with openai.AsyncOpenAI(http_client=http, timeout=60, max_retries=2) as client:
+    async with openai.AsyncOpenAI(api_key=key, http_client=http, timeout=60, max_retries=2) as client:
         yield Model(
             client=client,
             model_id=model_id,

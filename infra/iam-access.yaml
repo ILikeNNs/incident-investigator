@@ -232,6 +232,10 @@ Resources:
             Resource: "*"
             Condition:
               StringEquals: { "aws:RequestedRegion": !Ref Region }
+          - Sid: PartsOfNewRuntime  # AWS checks these before the new runtime has its name
+            Effect: Allow
+            Action: [bedrock-agentcore:CreateAgentRuntimeEndpoint, bedrock-agentcore:TagResource]
+            Resource: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${Region}:${AWS::AccountId}:runtime/*"
           - Sid: ProjectRuntimes
             Effect: Allow
             Action:
@@ -254,6 +258,9 @@ Resources:
               - bedrock-agentcore:GetWorkloadIdentity
               - bedrock-agentcore:UpdateWorkloadIdentity
               - bedrock-agentcore:DeleteWorkloadIdentity
+              - bedrock-agentcore:TagResource
+              - bedrock-agentcore:UntagResource
+              - bedrock-agentcore:ListTagsForResource
             Resource:
               - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${Region}:${AWS::AccountId}:workload-identity-directory/default"
               - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/${RuntimePrefix}_*"

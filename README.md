@@ -2,7 +2,7 @@
 
 When a CloudWatch alarm fires, a crew of AI agents investigates it. They read the logs, metrics and recent changes, find the likely root cause and draft a postmortem for an engineer to review. They never change anything themselves.
 
-> **Status: in progress.** The demo app, the investigation tools, the agents and their runbooks work on recorded incidents. Hosting is next.
+> **Status: in progress.** A real alarm in AWS now leads to an emailed postmortem draft with no manual step. The evaluation is next.
 
 | Part | State |
 |---|---|
@@ -11,10 +11,10 @@ When a CloudWatch alarm fires, a crew of AI agents investigates it. They read th
 | Read-only investigation tools | Done |
 | Agents: log analyst, metrics analyst, change detective, postmortem writer | Done |
 | Runbooks in a Bedrock Knowledge Base | Done |
-| Hosting on AgentCore Runtime, started by the alarm | Next |
-| Evaluation: how often does the crew find the injected fault? | Planned |
+| Hosting on AgentCore Runtime, started by the alarm | Done |
+| Evaluation: how often does the crew find the injected fault? | Next |
 
-## How it will work
+## How it works
 
 ```
 Demo shop (Lambda + DynamoDB) ──> CloudWatch alarm ──> EventBridge ──> trigger Lambda
@@ -25,8 +25,10 @@ Demo shop (Lambda + DynamoDB) ──> CloudWatch alarm ──> EventBridge ─�
                        └─ Change detective ─┘      (with runbooks)
 ```
 
+- **Trigger:** each alarm is recorded once, and a cooldown of 30 minutes keeps a flapping alarm from paying for repeated investigations. Alarms that can't be delivered go to a dead-letter queue.
+- **Hosting:** the crew accepts the alarm at once and investigates in the background. The report goes to S3 and by email, with the log lines and metrics behind each claim.
 - **Agents** are built with [Strands](https://strandsagents.com). The target is Claude on Amazon Bedrock. OpenAI models are used during development, and the provider is a single setting.
-- **Least privilege:** each agent gets its own read-only role, and a permissions boundary caps every role in the project.
+- **Least privilege:** each specialist reads AWS with its own role, limited to its kind of data. Only the crew's main role can read the OpenAI key, and that role can't read any logs, metrics or changes. A permissions boundary caps every role in the project. `scripts/deploy_crew.py --check` tries all of this from inside the hosted crew.
 - **Evidence:** every claim in a postmortem has to cite a log line, metric or change that the tools returned.
 
 ## The demo shop
@@ -127,9 +129,23 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
    uv run --no-project python -m crew tests/recordings/payment-down.json.gz --knowledge-base
    ```
 
-6. Remove everything except the restricted user. Skip the first command if you skipped step 5:
+6. Optional: host the crew. This needs the Knowledge Base from step 5. Create the storage, enter the OpenAI key and your email address, then deploy:
 
    ```
+   uv run --no-project python scripts/deploy_crew.py --storage
+   aws secretsmanager put-secret-value --secret-id incident-investigator-openai-key --secret-string <key> --profile incident-investigator-dev
+   aws sns subscribe --topic-arn <Topic output of the stack> --protocol email --notification-endpoint <address> --profile incident-investigator-dev
+   uv run --no-project python scripts/deploy_crew.py
+   uv run --no-project python scripts/deploy_crew.py --check
+   uv run --no-project python scripts/check_hosted.py
+   ```
+
+   From then on, every alarm of a demo shop starts a paid investigation. `scripts/deploy_crew.py --pause` stops that.
+
+7. Remove everything except the restricted user. Leave out what you didn't deploy:
+
+   ```
+   uv run --no-project python scripts/deploy_crew.py --delete
    uv run --no-project python scripts/deploy_runbooks.py --delete
    uv run --no-project python -m lab delete --all
    ```
@@ -142,10 +158,12 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
 |---|---|
 | `crew/` | The agents, their tools and checks, and the live and recorded data behind them |
 | `demo_app/` | The orders service |
-| `infra/` | CloudFormation templates for access, the shop, the payment provider and the Knowledge Base |
+| `infra/` | CloudFormation templates for access, the shop, the payment provider, the Knowledge Base and the hosted crew |
+| `trigger/` | The Lambda function that turns an alarm into one investigation |
 | `lab/` | Deploys shops, sends traffic, injects faults and restores the shop |
 | `runbooks/` | What the writer can look up |
 | `scripts/deploy_runbooks.py`, `scripts/check_runbooks.py` | Creates or removes the Knowledge Base, and checks its answers |
+| `scripts/deploy_crew.py`, `scripts/check_hosted.py` | Hosts the crew, and tests the way from a real alarm to the report |
 | `scripts/check_models.py` | Checks that Strands can drive the chosen models with tools and structured output |
 | `scripts/check_tools.py` | Breaks a shop in every way and checks what the tools report |
 | `tests/` | Unit tests, and recordings of real faults |

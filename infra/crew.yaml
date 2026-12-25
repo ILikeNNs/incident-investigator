@@ -1,0 +1,330 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  The hosted investigation crew - an alarm of a demo shop starts it through EventBridge, it runs on AgentCore
+  Runtime, and the postmortem goes to S3 and by email. Deploy with scripts/deploy_crew.py, as stack
+  "incident-investigator-crew". The first deployment creates only the storage, because the code needs a bucket.
+
+Metadata:
+  AWSToolsMetrics: { AWSAgentToolkit: aws-cloudformation@3 }
+
+Parameters:
+  Provider: { Type: String, Default: openai, AllowedValues: [openai, bedrock] }
+  CrewPackage: { Type: String, Default: none }     # S3 key of the crew's code
+  TriggerPackage: { Type: String, Default: none }  # S3 key of the trigger's code
+  KnowledgeBaseId: { Type: String, Default: "" }  # empty: use the runbooks in the code package
+  CooldownSeconds: { Type: Number, Default: 1800 }
+
+Conditions:
+  HasCode: !Not [!Equals [!Ref CrewPackage, none]]
+  HasKnowledgeBase: !Not [!Equals [!Ref KnowledgeBaseId, ""]]
+  UsesOpenAI: !Equals [!Ref Provider, openai]
+
+Resources:
+  # ------------------------------------------------------------------
+  # Storage
+  # ------------------------------------------------------------------
+  Files:  # packages/ holds the code, reports/ the postmortems
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete  # invented incidents only, and the project must be removable
+    UpdateReplacePolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+
+  FilesHttpsOnly:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Files
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Files.Arn, !Sub "${Files.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  Incidents:  # one item per incident, and one per alarm for the cooldown
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-incidents"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+      TimeToLiveSpecification: { AttributeName: expires, Enabled: true }
+
+  Reports:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-reports"
+
+  OpenAIKey:  # created without a value. The owner enters the key, so it is never in this template.
+    Type: AWS::SecretsManager::Secret
+    Condition: UsesOpenAI
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Name: incident-investigator-openai-key
+      Description: OpenAI API key of the investigation crew
+
+  # ------------------------------------------------------------------
+  # One read-only role per specialist. Only the crew's own role can take them on.
+  # ------------------------------------------------------------------
+  LogsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-logs"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { AWS: !GetAtt CrewRole.Arn }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: read-logs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: logs:FilterLogEvents
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/incident-investigator-shop-*"
+
+  MetricsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-metrics"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { AWS: !GetAtt CrewRole.Arn }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: read-metrics
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [cloudwatch:GetMetricData, cloudwatch:ListMetrics]
+                Resource: "*"  # AWS doesn't support naming a resource for these
+                Condition: { StringEquals: { "aws:RequestedRegion": !Ref AWS::Region } }
+
+  ChangesRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-changes"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { AWS: !GetAtt CrewRole.Arn }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: read-changes
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: cloudtrail:LookupEvents
+                Resource: "*"  # AWS doesn't support naming a resource for this
+                Condition: { StringEquals: { "aws:RequestedRegion": [!Ref AWS::Region, us-east-1] } }  # IAM changes are in us-east-1
+              - Effect: Allow
+                Action: [lambda:GetFunctionConfiguration, lambda:GetFunctionConcurrency, lambda:GetAlias, lambda:ListVersionsByFunction]
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:incident-investigator-shop-*"
+              - Effect: Allow
+                Action: dynamodb:DescribeTable
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/incident-investigator-shop-*"
+              - Effect: Allow
+                Action: [iam:GetRolePolicy, iam:ListRolePolicies, iam:ListAttachedRolePolicies]
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/incident-investigator-shop-*"
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:DescribeStackResources, cloudformation:GetTemplate]
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/incident-investigator-shop-*/*"
+
+  # ------------------------------------------------------------------
+  # The crew. Its own role can't read any logs, metrics or changes.
+  # ------------------------------------------------------------------
+  CrewRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-runtime"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: bedrock-agentcore.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
+              ArnLike: { "aws:SourceArn": !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*" }
+      Policies:
+        - PolicyName: crew
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-logs"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-metrics"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AWS::StackName}-changes"
+              - { Effect: Allow, Action: "dynamodb:UpdateItem", Resource: !GetAtt Incidents.Arn }
+              - { Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${Files.Arn}/reports/*" }
+              - { Effect: Allow, Action: "sns:Publish", Resource: !Ref Reports }
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/incident_investigator_*"
+              - !If
+                - HasKnowledgeBase
+                - Effect: Allow
+                  Action: bedrock:Retrieve
+                  Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${KnowledgeBaseId}"
+                - !Ref AWS::NoValue
+              - !If
+                - UsesOpenAI
+                - { Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref OpenAIKey }
+                - Effect: Allow  # the boundary limits this to the crew's two models in the EU
+                  Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                  Resource:
+                    - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/eu.anthropic.*"
+                    - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.*"
+
+  Crew:
+    Type: AWS::BedrockAgentCore::Runtime
+    Condition: HasCode
+    Properties:
+      AgentRuntimeName: incident_investigator_crew
+      RoleArn: !GetAtt CrewRole.Arn
+      NetworkConfiguration: { NetworkMode: PUBLIC }
+      ProtocolConfiguration: HTTP
+      LifecycleConfiguration: { IdleRuntimeSessionTimeout: 120, MaxLifetime: 1800 }
+      AgentRuntimeArtifact:
+        CodeConfiguration:
+          Code: { S3: { Bucket: !Ref Files, Prefix: !Ref CrewPackage } }
+          Runtime: PYTHON_3_12
+          EntryPoint: [main.py]
+      EnvironmentVariables:
+        PROVIDER: !Ref Provider
+        OPENAI_SECRET: !If [UsesOpenAI, !Ref OpenAIKey, !Ref AWS::NoValue]
+        KNOWLEDGE_BASE_ID: !If [HasKnowledgeBase, !Ref KnowledgeBaseId, !Ref AWS::NoValue]
+        INCIDENTS_TABLE: !Ref Incidents
+        REPORTS_BUCKET: !Ref Files
+        REPORTS_TOPIC: !Ref Reports
+        LOGS_ROLE: !GetAtt LogsRole.Arn
+        METRICS_ROLE: !GetAtt MetricsRole.Arn
+        CHANGES_ROLE: !GetAtt ChangesRole.Arn
+
+  # ------------------------------------------------------------------
+  # From the alarm to the crew
+  # ------------------------------------------------------------------
+  TriggerLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-trigger"
+      RetentionInDays: 14
+
+  NotDelivered:  # alarms that could not start an investigation
+    Type: AWS::SQS::Queue
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-not-delivered"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  NotDeliveredPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Condition: HasCode
+    Properties:
+      Queues: [!Ref NotDelivered]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sqs:SendMessage
+            Resource: !GetAtt NotDelivered.Arn
+            Condition: { ArnEquals: { "aws:SourceArn": !GetAtt ShopAlarm.Arn } }
+
+  TriggerRole:
+    Type: AWS::IAM::Role
+    Condition: HasCode
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-trigger"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: trigger
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], Resource: !GetAtt Incidents.Arn }
+              - Effect: Allow
+                Action: bedrock-agentcore:InvokeAgentRuntime
+                Resource: [!GetAtt Crew.AgentRuntimeArn, !Sub "${Crew.AgentRuntimeArn}/runtime-endpoint/DEFAULT"]
+              - { Effect: Allow, Action: "sqs:SendMessage", Resource: !GetAtt NotDelivered.Arn }
+              - { Effect: Allow, Action: ["logs:CreateLogStream", "logs:PutLogEvents"], Resource: !GetAtt TriggerLogs.Arn }
+
+  Trigger:
+    Type: AWS::Lambda::Function
+    Condition: HasCode
+    DependsOn: TriggerLogs
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-trigger"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: app.handler
+      Role: !GetAtt TriggerRole.Arn
+      Timeout: 60  # a cold start of the crew takes a while
+      MemorySize: 256
+      Code: { S3Bucket: !Ref Files, S3Key: !Ref TriggerPackage }
+      Environment:
+        Variables:
+          INCIDENTS_TABLE: !Ref Incidents
+          RUNTIME_ARN: !GetAtt Crew.AgentRuntimeArn
+          COOLDOWN_SECONDS: !Ref CooldownSeconds
+
+  TriggerRetries:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: HasCode
+    Properties:
+      FunctionName: !Ref Trigger
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      DestinationConfig: { OnFailure: { Destination: !GetAtt NotDelivered.Arn } }
+
+  ShopAlarm:
+    Type: AWS::Events::Rule
+    Condition: HasCode
+    Properties:
+      Name: !Sub "${AWS::StackName}-shop-alarm"
+      Description: Starts an investigation when an alarm of a demo shop fires
+      EventPattern:
+        source: [aws.cloudwatch]
+        detail-type: [CloudWatch Alarm State Change]
+        detail:
+          alarmName: [{ prefix: incident-investigator-shop- }]
+          state: { value: [ALARM] }
+      Targets:
+        - Id: trigger
+          Arn: !GetAtt Trigger.Arn
+          DeadLetterConfig: { Arn: !GetAtt NotDelivered.Arn }
+
+  ShopAlarmMayCallTrigger:
+    Type: AWS::Lambda::Permission
+    Condition: HasCode
+    Properties:
+      FunctionName: !Ref Trigger
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ShopAlarm.Arn
+
+Outputs:
+  Bucket: { Value: !Ref Files }
+  Topic: { Value: !Ref Reports }
+  Table: { Value: !Ref Incidents }
+  Queue: { Value: !Ref NotDelivered }
+  RuntimeArn: { Condition: HasCode, Value: !GetAtt Crew.AgentRuntimeArn }
+  Rule: { Condition: HasCode, Value: !Ref ShopAlarm }

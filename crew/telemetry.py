@@ -85,15 +85,19 @@ class Telemetry(Protocol):
 
 
 class AwsTelemetry:
-    def __init__(self, session: boto3.Session, shop: str):
+    def __init__(self, session: boto3.Session, shop: str, sessions: dict[str, boto3.Session] | None = None):
+        """With "logs", "metrics" and "changes" in sessions, each kind of data is read with its own role."""
+        sessions = sessions or {}
+        logs, metrics, changes = (sessions.get(kind, session) for kind in ("logs", "metrics", "changes"))
         self.shop = shop
         self.function = self.table = self.role = f"{shop}-orders"
         self.account = session.client("sts").get_caller_identity()["Account"]
         # CloudTrail allows two lookups per second for the whole account, so it needs patient retries.
         patient = Config(retries={"total_max_attempts": 10, "mode": "adaptive"})
-        self._trails = [session.client("cloudtrail", region_name=r, config=patient) for r in (session.region_name, "us-east-1")]
-        self._logs, self._cloudwatch, self._lambda, self._tables, self._iam, self._cloudformation = (
-            session.client(name) for name in ("logs", "cloudwatch", "lambda", "dynamodb", "iam", "cloudformation")
+        self._trails = [changes.client("cloudtrail", region_name=r, config=patient) for r in (session.region_name, "us-east-1")]
+        self._logs, self._cloudwatch = logs.client("logs"), metrics.client("cloudwatch")
+        self._lambda, self._tables, self._iam, self._cloudformation = (
+            changes.client(name) for name in ("lambda", "dynamodb", "iam", "cloudformation")
         )
 
     def now(self) -> datetime:
