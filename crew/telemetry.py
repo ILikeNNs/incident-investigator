@@ -223,6 +223,13 @@ class RecordedTelemetry:
         self._changes = [Change(**item | {"time": datetime.fromisoformat(item["time"])}) for item in data["changes"]]
         self._versions = [Version(**item | {"published": datetime.fromisoformat(item["published"])}) for item in data["versions"]]
         self._settings, self._template_settings = data["settings"], data["template_settings"]
+        # Older recordings don't say which alarm fired. They were all made about 90 seconds after the errors alarm.
+        alarm = data.get("alarm") or {
+            "name": f"{self.shop}-orders-errors",
+            "description": "The orders service failed at least 5 times in one minute.",
+            "fired_at": (self._now - timedelta(seconds=90)).isoformat(),
+        }
+        self.alarm = alarm | {"fired_at": datetime.fromisoformat(alarm["fired_at"])}
 
     def now(self):
         return self._now
@@ -247,8 +254,8 @@ class RecordedTelemetry:
         return self._template_settings
 
 
-def record(telemetry: Telemetry, path: Path, log_minutes: int = 10) -> None:
-    """Save what the tools could read right now. Account IDs are removed."""
+def record(telemetry: Telemetry, path: Path, log_minutes: int = 10, alarm: dict[str, Any] | None = None) -> None:
+    """Save what the tools could read right now, and the alarm's name, description and fired_at. Account IDs are removed."""
     now = telemetry.now()
     two_hours_ago = now - timedelta(hours=2)
     events, complete = telemetry.logs(now - timedelta(minutes=log_minutes), now)
@@ -265,6 +272,7 @@ def record(telemetry: Telemetry, path: Path, log_minutes: int = 10) -> None:
         "versions": [asdict(version) for version in telemetry.versions()],
         "settings": telemetry.settings(),
         "template_settings": telemetry.template_settings(),
+        "alarm": alarm,
     }
     text = json.dumps(redact(data, telemetry.account), default=lambda value: value.isoformat())
     path.write_bytes(gzip.compress(text.encode(), mtime=0))

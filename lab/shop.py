@@ -6,6 +6,7 @@ import io
 import json
 import re
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import boto3
@@ -21,6 +22,8 @@ LAB_STACK = f"{PROJECT}-lab"
 TIMEOUT = 10
 MEMORY = 512
 TABLE_ACTIONS = ["dynamodb:GetItem", "dynamodb:PutItem"]
+
+PATIENT = Config(retries={"total_max_attempts": 10, "mode": "standard"})  # many shops together reach AWS rate limits
 
 
 def package(release: str, source: str | None = None) -> bytes:
@@ -50,7 +53,7 @@ class Lab:
 
     def __init__(self, session: boto3.Session):
         self.session = session
-        self.cloudformation = session.client("cloudformation")
+        self.cloudformation = session.client("cloudformation", config=PATIENT)
         self.s3 = session.client("s3")
 
     def deploy(self) -> None:
@@ -73,11 +76,11 @@ class Shop:
         self.errors_alarm = f"{self.name}-orders-errors"
         self.throttles_alarm = f"{self.name}-orders-throttles"
         self.lab = Lab(session)
-        self.cloudformation = session.client("cloudformation")
-        self.functions = session.client("lambda", config=Config(retries={"total_max_attempts": 8, "mode": "standard"}))
-        self.tables = session.resource("dynamodb").meta.client
-        self.iam = session.client("iam")
-        self.cloudwatch = session.client("cloudwatch")
+        self.cloudformation = self.lab.cloudformation
+        self.functions = session.client("lambda", config=PATIENT)
+        self.tables = session.resource("dynamodb", config=PATIENT).meta.client
+        self.iam = session.client("iam", config=PATIENT)
+        self.cloudwatch = session.client("cloudwatch", config=PATIENT)
 
     # Stack
 
@@ -205,16 +208,24 @@ class Shop:
         alarms = self.cloudwatch.describe_alarms(AlarmNames=[self.errors_alarm, self.throttles_alarm])["MetricAlarms"]
         return {alarm["AlarmName"]: alarm["StateValue"] for alarm in alarms}
 
-    def alarm_fired(self, alarm: str, since) -> bool:
+    def alarm_fired(self, alarm: str, since: datetime) -> bool:
+        return self.alarm_time(alarm, since) is not None
+
+    def alarm_time(self, alarm: str, since: datetime) -> datetime | None:
         """Read from the alarm's history, so an alarm that has already cleared still counts."""
         pages = self.cloudwatch.get_paginator("describe_alarm_history").paginate(
             AlarmName=alarm, HistoryItemType="StateUpdate", StartDate=since
         )
-        return any(
-            json.loads(item["HistoryData"])["newState"]["stateValue"] == "ALARM"
+        times = [
+            item["Timestamp"]
             for page in pages
             for item in page["AlarmHistoryItems"]
-        )
+            if json.loads(item["HistoryData"])["newState"]["stateValue"] == "ALARM"
+        ]
+        return min(times, default=None)
+
+    def alarm_description(self, alarm: str) -> str:
+        return self.cloudwatch.describe_alarms(AlarmNames=[alarm])["MetricAlarms"][0]["AlarmDescription"]
 
 
 def deploy_stack(cloudformation, name: str, template: str, parameters: dict[str, str]) -> None:

@@ -11,7 +11,6 @@ import json
 import sys
 import time
 from dataclasses import asdict
-from datetime import timedelta
 from pathlib import Path
 
 import boto3
@@ -41,12 +40,7 @@ async def run(path: Path, provider: str, number: int, broken: list[str], runbook
 
     for read in (read for group in broken for read in READS[group]):
         setattr(telemetry, read, refuse)
-    # The recordings were made about 90 seconds after the alarm.
-    alarm = Alarm(
-        name=f"{telemetry.shop}-orders-errors",
-        description="The orders service failed at least 5 times in one minute.",
-        fired_at=telemetry.now() - timedelta(seconds=90),
-    )
+    alarm = Alarm(**telemetry.alarm)
     name, started = path.name.removesuffix(".json.gz"), time.monotonic()
     try:
         found = await investigate(telemetry, alarm, provider, runbooks=runbooks)

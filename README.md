@@ -2,7 +2,7 @@
 
 When a CloudWatch alarm fires, a crew of AI agents investigates it. They read the logs, metrics and recent changes, find the likely root cause and draft a postmortem for an engineer to review. They never change anything themselves.
 
-> **Status: in progress.** A real alarm in AWS now leads to an emailed postmortem draft with no manual step. The evaluation is next.
+> **Status: in progress.** A real alarm in AWS now leads to an emailed postmortem draft with no manual step, and a first evaluation is done. The demo is next, and the final evaluation on held-out faults follows when the instructions are final.
 
 | Part | State |
 |---|---|
@@ -12,7 +12,9 @@ When a CloudWatch alarm fires, a crew of AI agents investigates it. They read th
 | Agents: log analyst, metrics analyst, change detective, postmortem writer | Done |
 | Runbooks in a Bedrock Knowledge Base | Done |
 | Hosting on AgentCore Runtime, started by the alarm | Done |
-| Evaluation: how often does the crew find the injected fault? | Next |
+| Evaluation on the five tuning faults | Done |
+| Demo command | Next |
+| Evaluation on the six held-out faults, with Claude | Waits for Bedrock access |
 
 ## How it works
 
@@ -72,21 +74,39 @@ Code checks the agents' answers, so nothing depends on their word alone:
 - **Failures:** if a specialist fails, the others carry on and the report says what is missing.
 - **Limits:** each agent has a cap on turns, time and tokens.
 
-First results on three recorded faults, with OpenAI models and three runs each:
-
-| Recorded fault | Cause, resource and "caused by a change" all correct |
-|---|---|
-| Release that crashes on some orders | 3 of 3 |
-| Function timeout cut to 1 second | 3 of 3 |
-| Payment provider down, 20 seconds after a harmless release | 3 of 3 |
-
-The instructions were tuned on these same three recordings, so this shows that the crew works, not how accurate it is. The evaluation will measure that on faults the agents have never seen.
-
 ## The runbooks
 
 The writer searches five short runbooks for what to do about an incident: safe ways back, clean-up such as finding orders that were charged but not stored, and prevention. They are general advice, so they don't count as evidence for a cause, and they don't list the injected faults.
 
 There are two sources with the same search tool: a Bedrock Managed Knowledge Base, and the local files for tests. Both return the right runbook first for all 11 test questions.
+
+## Evaluation
+
+`python -m evaluation live` breaks real shops in AWS and lets the crew investigate. Every run gets its own temporary shop, with a harmless release 20 seconds before the fault as a distraction. An answer is correct only if both the kind of cause and the responsible resource match. Plain code does the scoring, not a model.
+
+**Tuning results, 25 December 2026, OpenAI models** (`gpt-6-luna` for the specialists, `gpt-6.2-sol` for the writer):
+
+| Injected fault | Crew | Baseline |
+|---|---|---|
+| Release that crashes on some orders | 5 of 5 | 5 of 5 |
+| Function timeout cut to 1 second | 5 of 5 | 5 of 5 |
+| Reserved concurrency set to 0 | 5 of 5 | 5 of 5 |
+| Table's write limit set to 1 | 5 of 5 | 5 of 5 |
+| Payment provider down | 5 of 5 | 0 of 5 |
+| **All** | **25 of 25** (95% interval 87% to 100%) | **20 of 25** (61% to 91%) |
+
+- **Misses:** none in this run. The crew was "medium" confident in 6 answers, 5 of them about the payment provider, and "high" in the other 19.
+- **Per investigation:** about 2 minutes and $0.13 at list prices.
+- **Replay mode** runs the agents on one recording per fault instead: also 25 of 25, against 20 of 25 for the baseline. It is meant for work on the instructions, not for the numbers to publish.
+
+How to read this:
+
+- **These are tuning results, not a final accuracy.** The agents' instructions were written with three of these five faults at hand. Six more faults are held out: the command refuses to run them until the instructions are final.
+- **The baseline is strong here.** It always blames the latest change, and four of the five faults are changes. The crew's advantage is the payment outage, where it didn't blame the innocent release.
+- **The runs are similar to each other.** It is one small app with invented faults, so the interval says little about other systems.
+- The agents ran on a local computer with the hosted crew's code, so that 25 runs didn't send 25 emails.
+
+Every single run is in [`evaluation/results/`](evaluation/results/). `python -m evaluation report <file>` prints the tables again.
 
 ## Try it
 
@@ -142,7 +162,14 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
 
    From then on, every alarm of a demo shop starts a paid investigation. `scripts/deploy_crew.py --pause` stops that.
 
-7. Remove everything except the restricted user. Leave out what you didn't deploy:
+7. Optional: run the evaluation. Each mode costs about $3.50 with OpenAI. Live mode takes about 25 minutes and needs steps 3 and 5:
+
+   ```
+   uv run --no-project python -m evaluation replay
+   uv run --no-project python -m evaluation live
+   ```
+
+8. Remove everything except the restricted user. Leave out what you didn't deploy:
 
    ```
    uv run --no-project python scripts/deploy_crew.py --delete
@@ -160,6 +187,7 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
 | `demo_app/` | The orders service |
 | `infra/` | CloudFormation templates for access, the shop, the payment provider, the Knowledge Base and the hosted crew |
 | `trigger/` | The Lambda function that turns an alarm into one investigation |
+| `evaluation/` | Runs the crew on many incidents, compares it with a baseline, and holds the results |
 | `lab/` | Deploys shops, sends traffic, injects faults and restores the shop |
 | `runbooks/` | What the writer can look up |
 | `scripts/deploy_runbooks.py`, `scripts/check_runbooks.py` | Creates or removes the Knowledge Base, and checks its answers |
