@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+build/
+results/
+
+# Secrets never belong in this repository
+.env
+.env.*
+*.pem
+
+# Private working notes
+PLAN.md

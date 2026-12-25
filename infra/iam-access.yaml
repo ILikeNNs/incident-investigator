@@ -1,0 +1,356 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Least-privilege access for the incident-investigator project - an IAM user for day-to-day work
+  (console sign-in and `aws login`, no access keys) and the permissions boundary that every IAM role
+  created by the project's stacks must carry.
+  Deploy ONCE with an administrator identity, as stack "incident-investigator-access" in eu-west-1.
+
+# Naming: everything the project creates starts with "incident-investigator-", including the demo app
+# copies ("incident-investigator-shop-1"). AgentCore runtimes can't have hyphens in their names, so
+# they start with "incident_investigator_".
+
+Parameters:
+  Project:
+    Type: String
+    Default: incident-investigator
+  RuntimePrefix:
+    Type: String
+    Default: incident_investigator
+    Description: Start of AgentCore runtime names, which can't contain hyphens.
+  UserName:
+    Type: String
+    Default: incident-investigator-dev
+  Region:
+    Type: String
+    Default: eu-west-1
+  SpecialistModel:
+    Type: String
+    Default: anthropic.claude-haiku-5-5
+  WriterModel:
+    Type: String
+    Default: anthropic.claude-opus-5-5
+
+Resources:
+  # ------------------------------------------------------------------
+  # Ceiling for every role the project's stacks create. A role gets only what its own policy AND this
+  # allow. It contains no IAM write access, so no project role can give itself more.
+  # ------------------------------------------------------------------
+  RoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "${Project}-boundary"
+      Description: Permissions boundary for roles created by the incident-investigator stacks.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: WriteOwnLogs
+            Effect: Allow
+            Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:logs:${Region}:${AWS::AccountId}:log-group:/aws/lambda/${Project}-*"
+              - !Sub "arn:${AWS::Partition}:logs:${Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/${RuntimePrefix}_*"
+          - Sid: ReadDemoAppLogs
+            Effect: Allow
+            Action: [logs:FilterLogEvents, logs:GetLogEvents, logs:StartQuery]
+            Resource: !Sub "arn:${AWS::Partition}:logs:${Region}:${AWS::AccountId}:log-group:/aws/lambda/${Project}-*"
+          - Sid: DemoAppData
+            Effect: Allow
+            Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:DescribeTable]
+            Resource: !Sub "arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${Project}-*"
+          - Sid: ReportsAndPackages
+            Effect: Allow
+            Action: [s3:GetObject, s3:PutObject, s3:ListBucket]
+            Resource: !Sub "arn:${AWS::Partition}:s3:::${Project}-*"  # buckets and the objects in them
+          - Sid: CallAndInspectProjectFunctions
+            Effect: Allow
+            Action:
+              - lambda:InvokeFunction
+              - lambda:GetFunctionConfiguration
+              - lambda:GetFunctionConcurrency
+              - lambda:GetAlias
+              - lambda:ListAliases
+              - lambda:ListVersionsByFunction
+            Resource: !Sub "arn:${AWS::Partition}:lambda:${Region}:${AWS::AccountId}:function:${Project}-*"
+          - Sid: InspectDemoAppStacks
+            Effect: Allow
+            Action: [cloudformation:DescribeStacks, cloudformation:DescribeStackResources, cloudformation:DescribeStackEvents, cloudformation:GetTemplate]
+            Resource: !Sub "arn:${AWS::Partition}:cloudformation:${Region}:${AWS::AccountId}:stack/${Project}-*/*"
+          - Sid: InspectProjectRoles
+            Effect: Allow
+            Action: [iam:GetRole, iam:GetRolePolicy, iam:ListRolePolicies, iam:ListAttachedRolePolicies]
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-*"
+          - Sid: BecomePerAgentRole
+            Effect: Allow
+            Action: sts:AssumeRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-*"
+          - Sid: NotifyAndDeadLetter
+            Effect: Allow
+            Action: [sns:Publish, sqs:SendMessage]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:sns:${Region}:${AWS::AccountId}:${Project}-*"
+              - !Sub "arn:${AWS::Partition}:sqs:${Region}:${AWS::AccountId}:${Project}-*"
+          - Sid: StartTheCrew
+            Effect: Allow
+            Action: bedrock-agentcore:InvokeAgentRuntime
+            Resource: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${Region}:${AWS::AccountId}:runtime/${RuntimePrefix}_*"
+          - Sid: ReadProjectSecrets
+            Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${Region}:${AWS::AccountId}:secret:${Project}-*"
+          - Sid: ModelsThroughEuProfilesOnly
+            Effect: Allow
+            Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:inference-profile/eu.${SpecialistModel}"
+              - !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:inference-profile/eu.${WriterModel}"
+          - Sid: ModelsBehindTheEuProfiles
+            Effect: Allow
+            Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/${SpecialistModel}"
+              - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/${WriterModel}"
+            Condition:
+              ArnLike:
+                bedrock:InferenceProfileArn: !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:inference-profile/eu.*"
+          - Sid: SearchRunbooks  # Knowledge Base IDs are random, so they can't be limited by name
+            Effect: Allow
+            Action: bedrock:Retrieve
+            Resource: !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:knowledge-base/*"
+          - Sid: ReadsWithoutResourceLimits  # AWS doesn't support naming a resource for these
+            Effect: Allow
+            Action: [cloudwatch:GetMetricData, cloudwatch:ListMetrics, cloudtrail:LookupEvents, logs:GetQueryResults]
+            Resource: "*"
+            Condition:
+              StringEquals: { "aws:RequestedRegion": [!Ref Region, us-east-1] }  # IAM changes are recorded in us-east-1
+          - Sid: PublishDemoMetrics
+            Effect: Allow
+            Action: cloudwatch:PutMetricData
+            Resource: "*"
+            Condition:
+              StringLike: { "cloudwatch:namespace": !Sub "${Project}*" }
+
+  # ------------------------------------------------------------------
+  # User part 1: CloudFormation, roles, and the demo app.
+  # ------------------------------------------------------------------
+  DeployerInfraPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "${Project}-deployer-infra"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ProjectStacksOnly
+            Effect: Allow
+            Action: cloudformation:*
+            Resource: !Sub "arn:${AWS::Partition}:cloudformation:${Region}:${AWS::AccountId}:stack/${Project}-*/*"
+          - Sid: NotThisStack
+            Effect: Deny
+            NotAction: [cloudformation:Describe*, cloudformation:Get*, cloudformation:List*]
+            Resource: !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${Project}-access/*"
+          - Sid: CloudFormationGlobalReads
+            Effect: Allow
+            Action: [cloudformation:ValidateTemplate, cloudformation:ListStacks, cloudformation:GetTemplateSummary]
+            Resource: "*"
+
+          # IAM: only project-named roles, and only with the boundary attached.
+          - Sid: RoleChangesRequireBoundary
+            Effect: Allow
+            Action:
+              - iam:CreateRole
+              - iam:PutRolePolicy
+              - iam:DeleteRolePolicy
+              - iam:AttachRolePolicy
+              - iam:DetachRolePolicy
+              - iam:PutRolePermissionsBoundary
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-*"
+            Condition:
+              StringEquals:
+                iam:PermissionsBoundary: !Ref RoleBoundary
+          - Sid: RoleReadAndHousekeeping
+            Effect: Allow
+            Action:
+              - iam:GetRole
+              - iam:GetRolePolicy
+              - iam:ListRolePolicies
+              - iam:ListAttachedRolePolicies
+              - iam:ListRoleTags
+              - iam:TagRole
+              - iam:UntagRole
+              - iam:UpdateRole
+              - iam:UpdateAssumeRolePolicy
+              - iam:DeleteRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-*"
+          - Sid: BoundaryCannotBeRemoved
+            Effect: Deny
+            Action: iam:DeleteRolePermissionsBoundary
+            Resource: "*"
+          - Sid: PassProjectRolesToProjectServices
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-*"
+            Condition:
+              StringEquals:
+                iam:PassedToService: [lambda.amazonaws.com, bedrock-agentcore.amazonaws.com, bedrock.amazonaws.com]
+          - Sid: RunAgentsLocallyWithTheirRoles
+            Effect: Allow
+            Action: sts:AssumeRole
+            Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Project}-*"
+
+          - Sid: ProjectResources
+            Effect: Allow
+            Action: [s3:*, lambda:*, dynamodb:*, events:*, sns:*, sqs:*, cloudwatch:*, logs:*]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::${Project}-*"
+              - !Sub "arn:${AWS::Partition}:lambda:${Region}:${AWS::AccountId}:function:${Project}-*"
+              - !Sub "arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${Project}-*"
+              - !Sub "arn:${AWS::Partition}:events:${Region}:${AWS::AccountId}:rule/${Project}-*"
+              - !Sub "arn:${AWS::Partition}:sns:${Region}:${AWS::AccountId}:${Project}-*"
+              - !Sub "arn:${AWS::Partition}:sqs:${Region}:${AWS::AccountId}:${Project}-*"
+              - !Sub "arn:${AWS::Partition}:cloudwatch:${Region}:${AWS::AccountId}:alarm:${Project}-*"
+              - !Sub "arn:${AWS::Partition}:logs:${Region}:${AWS::AccountId}:log-group:/aws/lambda/${Project}-*"
+              - !Sub "arn:${AWS::Partition}:logs:${Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/${RuntimePrefix}_*"
+
+  # ------------------------------------------------------------------
+  # User part 2: hosting the crew, models, reads, and the user's own sign-in.
+  # ------------------------------------------------------------------
+  DeployerCrewPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "${Project}-deployer-crew"
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CreateAndListInRegion  # AWS doesn't support naming a resource for these
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:CreateAgentRuntime
+              - bedrock-agentcore:ListAgentRuntimes
+              - bedrock-agentcore:ListAgentRuntimeVersions
+              - bedrock-agentcore:ListAgentRuntimeEndpoints
+              - bedrock:CreateKnowledgeBase
+              - bedrock:ListKnowledgeBases
+            Resource: "*"
+            Condition:
+              StringEquals: { "aws:RequestedRegion": !Ref Region }
+          - Sid: ProjectRuntimes
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:GetAgentRuntime
+              - bedrock-agentcore:UpdateAgentRuntime
+              - bedrock-agentcore:DeleteAgentRuntime
+              - bedrock-agentcore:CreateAgentRuntimeEndpoint
+              - bedrock-agentcore:GetAgentRuntimeEndpoint
+              - bedrock-agentcore:UpdateAgentRuntimeEndpoint
+              - bedrock-agentcore:DeleteAgentRuntimeEndpoint
+              - bedrock-agentcore:InvokeAgentRuntime
+              - bedrock-agentcore:TagResource
+              - bedrock-agentcore:UntagResource
+              - bedrock-agentcore:ListTagsForResource
+            Resource: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${Region}:${AWS::AccountId}:runtime/${RuntimePrefix}_*"
+          - Sid: RuntimeIdentity  # AgentCore creates one for each runtime
+            Effect: Allow
+            Action:
+              - bedrock-agentcore:CreateWorkloadIdentity
+              - bedrock-agentcore:GetWorkloadIdentity
+              - bedrock-agentcore:UpdateWorkloadIdentity
+              - bedrock-agentcore:DeleteWorkloadIdentity
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${Region}:${AWS::AccountId}:workload-identity-directory/default"
+              - !Sub "arn:${AWS::Partition}:bedrock-agentcore:${Region}:${AWS::AccountId}:workload-identity-directory/default/workload-identity/${RuntimePrefix}_*"
+          - Sid: KnowledgeBases  # IDs are random, so they can't be limited by name
+            Effect: Allow
+            Action:
+              - bedrock:GetKnowledgeBase
+              - bedrock:UpdateKnowledgeBase
+              - bedrock:DeleteKnowledgeBase
+              - bedrock:CreateDataSource
+              - bedrock:GetDataSource
+              - bedrock:UpdateDataSource
+              - bedrock:DeleteDataSource
+              - bedrock:ListDataSources
+              - bedrock:StartIngestionJob
+              - bedrock:GetIngestionJob
+              - bedrock:ListIngestionJobs
+              - bedrock:Retrieve
+              - bedrock:TagResource
+              - bedrock:UntagResource
+              - bedrock:ListTagsForResource
+            Resource: !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:knowledge-base/*"
+          - Sid: ModelsThroughEuProfilesOnly
+            Effect: Allow
+            Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:inference-profile/eu.${SpecialistModel}"
+              - !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:inference-profile/eu.${WriterModel}"
+          - Sid: ModelsBehindTheEuProfiles
+            Effect: Allow
+            Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+            Resource:
+              - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/${SpecialistModel}"
+              - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/${WriterModel}"
+            Condition:
+              ArnLike:
+                bedrock:InferenceProfileArn: !Sub "arn:${AWS::Partition}:bedrock:${Region}:${AWS::AccountId}:inference-profile/eu.*"
+          - Sid: ManageProjectSecrets  # no direct read, but a project role that the user assumes may read
+            Effect: Allow
+            Action:
+              - secretsmanager:CreateSecret
+              - secretsmanager:PutSecretValue
+              - secretsmanager:UpdateSecret
+              - secretsmanager:DeleteSecret
+              - secretsmanager:DescribeSecret
+              - secretsmanager:TagResource
+              - secretsmanager:UntagResource
+            Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${Region}:${AWS::AccountId}:secret:${Project}-*"
+          - Sid: AccountReads
+            Effect: Allow
+            Action:
+              - logs:DescribeLogGroups
+              - logs:GetQueryResults
+              - cloudwatch:DescribeAlarms
+              - cloudwatch:GetMetricData
+              - cloudwatch:GetMetricStatistics
+              - cloudwatch:ListMetrics
+              - cloudtrail:LookupEvents
+              - lambda:GetAccountSettings
+              - s3:ListAllMyBuckets
+              - ce:GetCostAndUsage
+              - servicequotas:GetServiceQuota
+              - servicequotas:ListServiceQuotas
+            Resource: "*"
+          - Sid: ManageOwnPasswordAndMfa
+            Effect: Allow
+            Action:
+              - iam:GetUser
+              - iam:ChangePassword
+              - iam:GetLoginProfile
+              - iam:CreateVirtualMFADevice
+              - iam:EnableMFADevice
+              - iam:ResyncMFADevice
+              - iam:ListMFADevices
+            Resource:
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}"
+              - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/${!aws:username}"
+          - Sid: ListMfaDevicesAndPasswordRules
+            Effect: Allow
+            Action: [iam:ListVirtualMFADevices, iam:GetAccountPasswordPolicy]
+            Resource: "*"
+
+  DeveloperUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Ref UserName
+      # No LoginProfile (it would put a password in the template) and no access keys.
+      ManagedPolicyArns:
+        - !Ref DeployerInfraPolicy
+        - !Ref DeployerCrewPolicy
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/SignInLocalDevelopmentAccess"  # required for `aws login`
+      Tags: [{ Key: project, Value: !Ref Project }]
+
+Outputs:
+  UserName:
+    Value: !Ref DeveloperUser
+  BoundaryPolicyArn:
+    Value: !Ref RoleBoundary
+  ConsoleSignInUrl:
+    Value: !Sub "https://${AWS::AccountId}.signin.aws.amazon.com/console"

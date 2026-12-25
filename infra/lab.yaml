@@ -1,0 +1,97 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Shared parts of the incident-investigator demo - the simulated card payment provider and the bucket
+  for code packages. Deploy once, as stack "incident-investigator-lab". The provider plays an outside
+  company, so the investigating agents get no access to this stack.
+
+Resources:
+  Packages:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete  # holds only packages that can be rebuilt, and the project must be removable
+    UpdateReplacePolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+
+  PackagesHttpsOnly:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Packages
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Packages.Arn, !Sub "${Packages.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # One item per shop: {shop, mode}. Writing it leaves no trace in CloudTrail, just as a fault at a
+  # real provider wouldn't.
+  ProviderMode:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-provider-mode"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: shop, AttributeType: S }]
+      KeySchema: [{ AttributeName: shop, KeyType: HASH }]
+
+  ProviderLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-payment-provider"
+      RetentionInDays: 14
+
+  ProviderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-payment-provider"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: payment-provider
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: "dynamodb:GetItem", Resource: !GetAtt ProviderMode.Arn }
+              - { Effect: Allow, Action: ["logs:CreateLogStream", "logs:PutLogEvents"], Resource: !GetAtt ProviderLogs.Arn }
+
+  Provider:
+    Type: AWS::Lambda::Function
+    DependsOn: ProviderLogs
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-payment-provider"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt ProviderRole.Arn
+      Timeout: 30
+      MemorySize: 256
+      Environment: { Variables: { TABLE_NAME: !Ref ProviderMode } }
+      Code:
+        ZipFile: |
+          import os, random, time, uuid
+          import boto3
+
+          table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+
+          def handler(event, context):
+              mode = table.get_item(Key={"shop": event["merchant"]}).get("Item", {}).get("mode", "normal")
+              if mode == "unavailable":
+                  time.sleep(random.uniform(0.1, 0.3))
+                  return {"status": 503, "error": "service unavailable"}
+              # A card authorization takes a bit more than a second. "slow" straddles the shop's 10 s timeout.
+              time.sleep(random.uniform(7, 14) if mode == "slow" else random.uniform(1.2, 1.6))
+              return {"status": 200, "payment_id": str(uuid.uuid4())}
+
+Outputs:
+  PackageBucket: { Value: !Ref Packages }
+  ProviderFunction: { Value: !Ref Provider }
+  ProviderModeTable: { Value: !Ref ProviderMode }

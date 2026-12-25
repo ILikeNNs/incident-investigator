@@ -1,0 +1,5 @@
+# Pinned: Strands changes how it handles new Claude models between releases.
+# Rerun scripts/check_models.py before upgrading.
+strands-agents[openai]==1.71.0
+boto3>=1.45,<2
+pydantic>=2,<3

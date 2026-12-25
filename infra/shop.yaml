@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Online shop - orders service, orders table and alarms.
+
+Parameters:
+  PackageBucket: { Type: String }
+  PackageKey: { Type: String }
+  PaymentFunction: { Type: String }
+
+Resources:
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${AWS::StackName}-orders"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: order_id, AttributeType: S }]
+      KeySchema: [{ AttributeName: order_id, KeyType: HASH }]
+
+  OrdersLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-orders"
+      RetentionInDays: 14
+
+  OrdersRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-orders"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: orders
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OrdersTable
+                Effect: Allow
+                Action: ["dynamodb:GetItem", "dynamodb:PutItem"]
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-orders*"
+              - Sid: Payments
+                Effect: Allow
+                Action: ["lambda:InvokeFunction"]
+                Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${PaymentFunction}"
+              - Sid: Logs
+                Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !GetAtt OrdersLogs.Arn
+
+  OrdersFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: OrdersLogs
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-orders"
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: app.handler
+      Role: !GetAtt OrdersRole.Arn
+      Timeout: 10
+      MemorySize: 512
+      Environment:
+        Variables:
+          SHOP_NAME: !Ref AWS::StackName
+          TABLE_NAME: !Ref OrdersTable
+          PAYMENT_FUNCTION: !Ref PaymentFunction
+      Code: { S3Bucket: !Ref PackageBucket, S3Key: !Ref PackageKey }
+
+  OrdersFirstVersion:
+    Type: AWS::Lambda::Version
+    Properties:
+      FunctionName: !Ref OrdersFunction
+      Description: release 1.0.0
+
+  OrdersLive:
+    Type: AWS::Lambda::Alias
+    Properties:
+      Name: live
+      FunctionName: !Ref OrdersFunction
+      FunctionVersion: !GetAtt OrdersFirstVersion.Version
+
+  ErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-orders-errors"
+      AlarmDescription: The orders service failed at least 5 times in one minute.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref OrdersFunction }]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  ThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-orders-throttles"
+      AlarmDescription: The orders service was throttled at least 5 times in one minute.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions: [{ Name: FunctionName, Value: !Ref OrdersFunction }]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
