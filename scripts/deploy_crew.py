@@ -1,13 +1,14 @@
 """Put the crew into AWS, so that an alarm of a demo shop starts it. Run scripts/deploy_runbooks.py first.
 
     python scripts/deploy_crew.py [--profile NAME]      deploy, or update after a change
-    python scripts/deploy_crew.py --storage             only the storage and the empty secret for the OpenAI key
+    python scripts/deploy_crew.py --setup               first: the storage, then asks for the OpenAI key and an email address
     python scripts/deploy_crew.py --check               which role may read what, tried inside the hosted crew
     python scripts/deploy_crew.py --pause | --resume    ignore alarms, or react to them again
     python scripts/deploy_crew.py --delete              remove everything, including the reports and the key
 """
 
 import argparse
+import getpass
 import hashlib
 import io
 import json
@@ -70,7 +71,7 @@ def upload(bucket, name: str, data: bytes) -> str:
     return key
 
 
-def deploy(session: boto3.Session, storage_only: bool) -> None:
+def deploy(session: boto3.Session, storage_only: bool = False) -> None:
     cloudformation = session.client("cloudformation")
     try:
         bucket_name = outputs(session)["Bucket"]
@@ -90,6 +91,17 @@ def deploy(session: boto3.Session, storage_only: bool) -> None:
     }
     deploy_stack(cloudformation, STACK, "crew.yaml", parameters)
     print("crew ready", flush=True)
+
+
+def setup(session: boto3.Session) -> None:
+    """Typed in here, the key ends up neither on the screen nor in the shell's history."""
+    deploy(session, storage_only=True)
+    if key := getpass.getpass("OpenAI key (hidden, Enter to skip): ").strip():
+        session.client("secretsmanager").put_secret_value(SecretId=SECRET, SecretString=key)
+        print("key stored in Secrets Manager")
+    if address := input("Email address for the reports (Enter to skip): ").strip():
+        session.client("sns").subscribe(TopicArn=outputs(session)["Topic"], Protocol="email", Endpoint=address)
+        print("now click the link in the email from AWS Notifications")
 
 
 def check(session: boto3.Session) -> bool:
@@ -131,10 +143,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--profile", default="incident-investigator-dev")
     action = parser.add_mutually_exclusive_group()
-    for name in ("storage", "check", "pause", "resume", "delete"):
+    for name in ("setup", "check", "pause", "resume", "delete"):
         action.add_argument(f"--{name}", action="store_true")
     args = parser.parse_args()
     session = boto3.Session(profile_name=args.profile, region_name=REGION)
+    if args.setup:
+        setup(session)
+        return 0
     if args.check:
         return 0 if check(session) else 1
     if args.pause or args.resume:
@@ -142,7 +157,7 @@ def main() -> int:
     elif args.delete:
         delete(session)
     else:
-        deploy(session, storage_only=args.storage)
+        deploy(session)
     return 0
 
 

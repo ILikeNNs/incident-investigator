@@ -1,0 +1,1445 @@
+{
+ "fault": "payment-down",
+ "shop": "incident-investigator-shop-1",
+ "injected_at": "2026-12-25T10:05:27+00:00",
+ "seconds_to_alarm": 76,
+ "seconds_to_report": 149,
+ "investigation": {
+  "alarm": {
+   "name": "incident-investigator-shop-1-orders-errors",
+   "description": "The orders service failed at least 5 times in one minute.",
+   "fired_at": "2026-12-25 10:06:43.807000+00:00"
+  },
+  "models": {
+   "specialists": "gpt-6-luna",
+   "writer": "gpt-6.2-sol"
+  },
+  "reports": {
+   "logs": {
+    "summary": "The orders logs show 301 payment failures from 10:05:28 through 10:08:01 UTC, each reporting provider status 503 and raising `PaymentError: payment provider returned 503` during the payment charge call. The failures are not universal: the logs also show payment acceptances and confirmed orders, including on release 1.0.6 while failures are occurring; the failed calls identify release 1.0.6, but logs alone do not establish why the provider returned 503 or that a release caused it.",
+    "findings": [
+     {
+      "statement": "The grouped logs report 301 `payment failed` entries, first at 10:05:28 UTC and last at 10:08:01 UTC; each pattern's example identifies release 1.0.6 and provider status 503.",
+      "evidence": [
+       "logs-1",
+       "logs-4"
+      ]
+     },
+     {
+      "statement": "The exact exception is `[ERROR] PaymentError: payment provider returned 503`; the traceback shows the handler calling `charge(order_id, amount)` at app.py line 39 and the exception raised in `charge` at line 84.",
+      "evidence": [
+       "logs-1",
+       "logs-5"
+      ]
+     },
+     {
+      "statement": "The failure occurs at the payment-provider charge step. The failing lines describe payment failure and the traceback is inside `charge`; they do not show the failure occurring in the duplicate check, fraud check, or order-store step.",
+      "evidence": [
+       "logs-1",
+       "logs-4",
+       "logs-5"
+      ]
+     },
+     {
+      "statement": "The logs show both outcomes rather than every order failing: they contain payment acceptances and order confirmations for release 1.0.6, including confirmations at 10:05:28\u201310:05:29 UTC, alongside the first failures at 10:05:28 UTC.",
+      "evidence": [
+       "logs-2",
+       "logs-3",
+       "logs-4"
+      ]
+     },
+     {
+      "statement": "The failed payment entries identify release 1.0.6. The grouped logs show release 1.0.5 order activity through 10:05:07 UTC and release 1.0.6 activity beginning 10:05:08 UTC; that sequence does not by itself establish that the release caused the provider responses.",
+      "evidence": [
+       "logs-1"
+      ]
+     }
+    ],
+    "ruled_out": [
+     {
+      "statement": "The claim that all orders fail is contradicted by logged payment acceptances and order confirmations during the failure period, including for release 1.0.6.",
+      "evidence": [
+       "logs-2",
+       "logs-3",
+       "logs-4"
+      ]
+     }
+    ],
+    "open_questions": [
+     "The logs show the payment provider returned status 503, but do not establish the provider-side reason for those responses.",
+     "The logs do not establish whether release 1.0.6 caused or contributed to the provider's 503 responses."
+    ]
+   },
+   "metrics": {
+    "summary": "The error surge began in the 10:05 UTC minute: errors rose from 0 at 10:04 to 63, then reached 117 in 10:06, the minute the alarm fired. Payment failures rose in the same minutes, while payment latency and function duration fell; Lambda throttles remained at zero. The metrics identify these concurrent changes but do not establish what caused the payment failures or service errors.",
+    "findings": [
+     {
+      "statement": "At 10:04 UTC, the function recorded 46 invocations and 0 errors. Errors rose to 63 of 118 invocations at 10:05, then 117 of 117 invocations at 10:06; the alarm fired at 10:06:43 UTC.",
+      "evidence": [
+       "metrics-2",
+       "metrics-4"
+      ]
+     },
+     {
+      "statement": "Payment failures rose from 0 at 10:04 UTC to 62 at 10:05 and 118 at 10:06. Over those same minutes, average payment latency fell from 1,478.3 ms to 802.3 ms to 218.3 ms; maximum payment latency fell from 2,302 ms to 1,623 ms to 322 ms.",
+      "evidence": [
+       "metrics-9",
+       "metrics-8",
+       "metrics-7"
+      ]
+     },
+     {
+      "statement": "Average function duration fell from 1,530.6 ms at 10:04 UTC to 799.7 ms at 10:05 and 223.0 ms at 10:06. Maximum duration fell from 2,524.6 ms to 1,892.5 ms to 326.6 ms over the same minutes.",
+      "evidence": [
+       "metrics-3",
+       "metrics-1"
+      ]
+     },
+     {
+      "statement": "Lambda throttles were 0 in each reported minute from 10:04 through 10:07 UTC.",
+      "evidence": [
+       "metrics-5"
+      ]
+     },
+     {
+      "statement": "Table write units were 430 at 10:04 UTC and 580 at 10:05; no table-write-unit values were recorded for 10:06 or 10:07. The table-write-throttles result contained no recorded values.",
+      "evidence": [
+       "metrics-10",
+       "metrics-11"
+      ]
+     },
+     {
+      "statement": "The 10:07 UTC datapoints show 84 invocations and 84 errors, with 117 payment failures; the metric results warn that the last two minutes may be incomplete.",
+      "evidence": [
+       "metrics-4",
+       "metrics-2",
+       "metrics-9"
+      ]
+     }
+    ],
+    "ruled_out": [
+     {
+      "statement": "Recorded Lambda throttling does not explain the error surge: the throttles metric was 0 at 10:04, 10:05, 10:06, and 10:07 UTC.",
+      "evidence": [
+       "metrics-5"
+      ]
+     },
+     {
+      "statement": "A rise in recorded payment-provider latency is not supported as an explanation for the surge: from 10:04 to 10:06 UTC, average latency fell by 1,260.0 ms (1,478.3 to 218.3 ms) and maximum latency fell by 1,980 ms (2,302 to 322 ms), even as payment failures increased.",
+      "evidence": [
+       "metrics-8",
+       "metrics-7",
+       "metrics-9"
+      ]
+     }
+    ],
+    "open_questions": [
+     "The metrics do not identify why payment failures rose or establish whether they caused the function errors.",
+     "The table-write-throttles result has no datapoints, so these metrics cannot determine whether table throttling occurred.",
+     "No table-write-unit values were recorded after 10:05 UTC; the metrics do not show whether later writes were attempted or why they were absent.",
+     "The last two minutes of the metric results may be incomplete."
+    ]
+   },
+   "changes": {
+    "summary": "A new orders-function code version was published and made live shortly before the alarm: version 17 (release 1.0.6) was live by the recorded alias update at 10:05:07 UTC, about 1 minute 36 seconds before the alarm fired at 10:06:43 UTC. The evidence identifies the deployer and shows no accompanying setting, table, or permission drift, but it does not reveal what the new code does or establish that it caused the failures.",
+    "findings": [
+     {
+      "statement": "At 10:05:02 UTC, incident-investigator-dev directly updated the orders function code; version 17, release 1.0.6, was published and the live alias was pointed to version 17 at 10:05:07 UTC. The alarm fired at 10:06:43 UTC.",
+      "evidence": [
+       "changes-3",
+       "changes-1"
+      ]
+     },
+     {
+      "statement": "Version 17 changed code only relative to the previous published version; its code identifier is q8BY0mM/iS. The deployment record gives no description of the code's behavioral changes.",
+      "evidence": [
+       "changes-1"
+      ]
+     },
+     {
+      "statement": "The current settings comparison reports no differences from the template. Current timeout is 10 seconds, memory is 512 MB, reserved concurrency is not set, the table is ACTIVE, and the listed role permissions cover DynamoDB GetItem/PutItem, payment-provider invocation, and function logging.",
+      "evidence": [
+       "changes-2"
+      ]
+     },
+     {
+      "statement": "Earlier, incident-investigator-dev directly changed the function timeout to 1 second at 09:10:38 UTC and moved the live alias to version 15 at 09:10:41 UTC; at 09:14:03\u201309:14:05 UTC the timeout was returned to 10 seconds and the alias moved to version 16. Those deployments predate the alarm by more than 52 minutes; version 17's deployment record shows no timeout change.",
+      "evidence": [
+       "changes-3",
+       "changes-1"
+      ]
+     }
+    ],
+    "ruled_out": [
+     {
+      "statement": "A current mismatch in the checked function settings, orders table, or function permissions is not supported: the comparison reports differences: []. This does not show when settings were last changed.",
+      "evidence": [
+       "changes-2"
+      ]
+     },
+     {
+      "statement": "A timeout or memory change as part of the version 17 deployment is not supported: that deployment lists only code as changed, and the current timeout and memory are 10 seconds and 512 MB.",
+      "evidence": [
+       "changes-1",
+       "changes-2"
+      ]
+     }
+    ],
+    "open_questions": [
+     "What behavior changed in version 17, and whether it affected duplicate checks, fraud checks, payment calls, or order writes; the deployment output supplies no code diff or behavioral details.",
+     "Whether the new code caused the failures; the change timing is close to the alarm, but the available change and deployment data alone do not establish causation.",
+     "Whether the outside payment provider changed or experienced an issue; the returned tools do not report its changes or operating state."
+    ]
+   }
+  },
+  "missing": {},
+  "postmortem": {
+   "title": "Checkout failures from payment provider HTTP 503 responses",
+   "category": "downstream_dependency",
+   "resource": "function:incident-investigator-lab-payment-provider",
+   "caused_by_change": false,
+   "confidence": "medium",
+   "summary": "Starting at 10:05:28 UTC, the orders Lambda logged HTTP 503 responses from the outside payment provider and raised an error at the charge step. The evidence favors a provider-side failure: release 1.0.6 went live at 10:05:07 UTC and successfully charged and confirmed orders before the first 503, with some successes continuing through 10:05:29 UTC. Payment responses got faster as errors surged, which supports fast server errors rather than timeouts. The provider's internal cause is not known, and the release's effect on payment requests has not been verified. [changes-3, logs-1, logs-4, logs-5, metrics-8, metrics-9]",
+   "impact": "Customers whose payment calls returned 503 could not complete checkout on those attempts. Logs recorded 301 payment failures from 10:05:28 through 10:08:01 UTC, with some orders still confirmed at the start of that window. Lambda recorded 63 errors out of 118 invocations in the 10:05 UTC minute and 117 out of 117 in the 10:06 UTC minute; recent metric counts may be incomplete. These are attempts, not unique customers, and the logs do not establish whether any failed attempt resulted in a charge. Recovery was not observed in the available evidence. [logs-1, logs-3, logs-4, logs-5, metrics-2, metrics-4]",
+   "timeline": [
+    {
+     "time": "10:04",
+     "event": "Baseline minute: 46 Lambda invocations, no Lambda errors, and no recorded payment failures.",
+     "evidence": [
+      "metrics-2",
+      "metrics-4",
+      "metrics-9"
+     ]
+    },
+    {
+     "time": "10:05:02",
+     "event": "The orders function code was updated; version 17 (release 1.0.6) differed from version 16 only in code.",
+     "evidence": [
+      "changes-1",
+      "changes-3"
+     ]
+    },
+    {
+     "time": "10:05:07",
+     "event": "The live alias moved to version 17.",
+     "evidence": [
+      "changes-3"
+     ]
+    },
+    {
+     "time": "10:05:10",
+     "event": "First logged payment acceptance and order confirmation on release 1.0.6.",
+     "evidence": [
+      "logs-1"
+     ]
+    },
+    {
+     "time": "10:05:28",
+     "event": "First logged provider 503 and PaymentError at the charge step. Release 1.0.6 still confirmed some orders at 10:05:28 and 10:05:29.",
+     "evidence": [
+      "logs-1",
+      "logs-3",
+      "logs-4",
+      "logs-5"
+     ]
+    },
+    {
+     "time": "10:06:43",
+     "event": "Reported alarm time. In the 10:06 minute, Lambda recorded 117 errors out of 117 invocations.",
+     "evidence": [
+      "metrics-2",
+      "metrics-4"
+     ]
+    },
+    {
+     "time": "10:08:01",
+     "event": "Latest observed payment 503 in the logs; this does not establish when the incident ended.",
+     "evidence": [
+      "logs-1",
+      "logs-4",
+      "logs-5"
+     ]
+    }
+   ],
+   "root_cause": {
+    "statement": "A server-side failure in function:incident-investigator-lab-payment-provider most likely caused payment charge calls to return HTTP 503 starting at 10:05:28 UTC, 21 seconds after release 1.0.6 went live and after that release had already charged and confirmed orders successfully.",
+    "evidence": [
+     "changes-3",
+     "logs-1",
+     "logs-2",
+     "logs-3",
+     "logs-4",
+     "logs-5",
+     "metrics-9"
+    ]
+   },
+   "contributing": [
+    {
+     "statement": "The orders Lambda raised PaymentError in charge() at app.py line 84, so the affected attempts failed at payment rather than at the order-store step.",
+     "evidence": [
+      "logs-5"
+     ]
+    },
+    {
+     "statement": "From 10:04 to 10:06 UTC, recorded payment failures rose from 0 to 118 while average payment latency fell from 1,478.3 ms to 218.3 ms, consistent with the provider returning errors quickly.",
+     "evidence": [
+      "metrics-8",
+      "metrics-9",
+      "logs-4"
+     ]
+    }
+   ],
+   "ruled_out": [
+    {
+     "statement": "A release-wide payment regression is unlikely: release 1.0.6 logged 39 payment acceptances and 39 order confirmations from 10:05:10 to 10:05:29 UTC, both before and just after the first HTTP 503 at 10:05:28 UTC.",
+     "evidence": [
+      "changes-3",
+      "logs-1",
+      "logs-2",
+      "logs-3",
+      "logs-4"
+     ]
+    },
+    {
+     "statement": "Lambda timeouts do not explain the observed errors: the timeout was 10 seconds, the 10:06 UTC maximum function duration was 326.6 ms, and the tracebacks show a provider 503 raised in charge().",
+     "evidence": [
+      "changes-1",
+      "changes-2",
+      "metrics-1",
+      "logs-5"
+     ]
+    },
+    {
+     "statement": "Recorded Lambda throttling does not explain the surge: the function reported zero throttles in every minute from 10:04 through 10:07 UTC.",
+     "evidence": [
+      "metrics-5"
+     ]
+    }
+   ],
+   "follow_ups": [
+    "Now: Check the provider status page and open a support case with the observed UTC window and sample order IDs. Ask for the cause and scope of the 503s and record the provider's response. (payment-provider.md)",
+    "While failures continue: Coordinate a clear checkout message with the shop team and avoid tight retry loops. Do not roll back release 1.0.6 on timing alone. (payment-provider.md)",
+    "Before replaying orders: Match provider transactions to stored orders by order ID, resolve charges without orders, and verify that every replay uses the original order ID as an idempotency key. (payment-provider.md)",
+    "Before closing the investigation: Review the version 16-to-17 diff for changes to payment requests and record whether it changes the provider-side assessment. Confirm recovery using fresh payment and checkout metrics. (payment-provider.md; writing-postmortems.md)",
+    "For prevention: Add a circuit breaker with bounded backoff, and test that repeated provider 503s stop further calls temporarily without allowing duplicate charges. (payment-provider.md)"
+   ],
+   "open_questions": [
+    "No provider-side report is available. What caused the 503s, when did the underlying provider issue or any provider-side change begin, and did it affect other customers? [logs-4, logs-5, changes-3, changes-4]",
+    "Did release 1.0.6 alter any payment request fields or behavior? The deployment record identifies a code change but does not include a diff, and the later change-history read found no additional event while still warning of possible delivery lag. [changes-1, changes-3, changes-4]",
+    "When did checkout recover, how many distinct customers were affected, and were any payments captured without a stored order? The latest logs still show failures, and recent metrics are provisional. [logs-1, logs-4, metrics-2, metrics-4, metrics-9]",
+    "The table-write-throttles query returned no datapoints, so it cannot establish whether any unrelated write throttling occurred. [metrics-11]"
+   ]
+  },
+  "confidence": "medium",
+  "lowered_because": [],
+  "problems": [],
+  "evidence": {
+   "changes-1": {
+    "tool": "list_deployments",
+    "arguments": {},
+    "result": {
+     "now": "2026-12-25 10:08:08",
+     "versions": [
+      {
+       "version": "17",
+       "description": "release 1.0.6",
+       "published": "2026-12-25 10:05:02",
+       "live": true,
+       "code": "q8BY0mM/iS",
+       "changed": [
+        "code"
+       ]
+      },
+      {
+       "version": "16",
+       "description": "release 1.0.5",
+       "published": "2026-12-25 09:14:03",
+       "live": false,
+       "code": "q4GYorZ+A8",
+       "changed": [
+        "timeout_seconds: 1 -> 10"
+       ]
+      },
+      {
+       "version": "15",
+       "description": "release 1.0.5",
+       "published": "2026-12-25 09:10:38",
+       "live": false,
+       "code": "q4GYorZ+A8",
+       "changed": [
+        "timeout_seconds: 10 -> 1"
+       ]
+      },
+      {
+       "version": "14",
+       "description": "release 1.0.5",
+       "published": "2026-12-25 07:57:00",
+       "live": false,
+       "code": "q4GYorZ+A8",
+       "changed": [
+        "code"
+       ]
+      },
+      {
+       "version": "13",
+       "description": "release 1.0.4",
+       "published": "2026-12-25 07:04:35",
+       "live": false,
+       "code": "vzHk+YnNBo",
+       "changed": [
+        "memory_mb: 128 -> 512"
+       ]
+      },
+      {
+       "version": "12",
+       "description": "release 1.0.4",
+       "published": "2026-12-25 07:01:00",
+       "live": false,
+       "code": "vzHk+YnNBo",
+       "changed": [
+        "memory_mb: 512 -> 128"
+       ]
+      },
+      {
+       "version": "11",
+       "description": "release 1.0.4",
+       "published": "2026-12-25 06:58:34",
+       "live": false,
+       "code": "vzHk+YnNBo",
+       "changed": [
+        "environment.TABLE_NAME: incident-investigator-shop-1-orders-v2 -> incident-investigator-shop-1-orders"
+       ]
+      },
+      {
+       "version": "10",
+       "description": "release 1.0.4",
+       "published": "2026-12-25 06:54:59",
+       "live": false,
+       "code": "vzHk+YnNBo",
+       "changed": [
+        "environment.TABLE_NAME: incident-investigator-shop-1-orders -> incident-investigator-shop-1-orders-v2"
+       ]
+      },
+      {
+       "version": "9",
+       "description": "release 1.0.4",
+       "published": "2026-12-25 06:34:48",
+       "live": false,
+       "code": "vzHk+YnNBo",
+       "changed": [
+        "timeout_seconds: 1 -> 10"
+       ]
+      },
+      {
+       "version": "8",
+       "description": "release 1.0.4",
+       "published": "2026-12-25 06:31:02",
+       "live": false,
+       "code": "vzHk+YnNBo",
+       "changed": [
+        "timeout_seconds: 10 -> 1"
+       ]
+      }
+     ]
+    }
+   },
+   "changes-2": {
+    "tool": "check_settings",
+    "arguments": {},
+    "result": {
+     "differences": [],
+     "current_settings": {
+      "function.timeout_seconds": 10,
+      "function.memory_mb": 512,
+      "function.runtime": "python3.13",
+      "function.handler": "app.handler",
+      "function.environment.PAYMENT_FUNCTION": "incident-investigator-lab-payment-provider",
+      "function.environment.SHOP_NAME": "incident-investigator-shop-1",
+      "function.environment.TABLE_NAME": "incident-investigator-shop-1-orders",
+      "function.reserved_concurrency": "not set",
+      "table.status": "ACTIVE",
+      "table.billing_mode": "PAY_PER_REQUEST",
+      "table.max_write_units": "not set",
+      "table.max_read_units": "not set",
+      "role.attached_policies": [],
+      "role.orders.OrdersTable.actions": [
+       "dynamodb:GetItem",
+       "dynamodb:PutItem"
+      ],
+      "role.orders.OrdersTable.resources": [
+       "arn:aws:dynamodb:eu-west-1:<account>:table/incident-investigator-shop-1-orders*"
+      ],
+      "role.orders.Payments.actions": [
+       "lambda:InvokeFunction"
+      ],
+      "role.orders.Payments.resources": [
+       "arn:aws:lambda:eu-west-1:<account>:function:incident-investigator-lab-payment-provider"
+      ],
+      "role.orders.Logs.actions": [
+       "logs:CreateLogStream",
+       "logs:PutLogEvents"
+      ],
+      "role.orders.Logs.resources": [
+       "arn:aws:logs:eu-west-1:<account>:log-group:/aws/lambda/incident-investigator-shop-1-orders:*"
+      ]
+     }
+    }
+   },
+   "logs-1": {
+    "tool": "find_log_patterns",
+    "arguments": {
+     "minutes": 15
+    },
+    "result": {
+     "from": "09:53:08",
+     "to": "10:08:08",
+     "patterns": [
+      {
+       "count": 301,
+       "first_seen": "10:05:28",
+       "last_seen": "10:08:01",
+       "example": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"1d644032-3806-4de2-be51-f000cb2500f5\", \"provider_status\": 503, \"latency_ms\": 275}"
+      },
+      {
+       "count": 301,
+       "first_seen": "10:05:28",
+       "last_seen": "10:08:01",
+       "example": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "count": 402,
+       "first_seen": "10:04:39",
+       "last_seen": "10:08:01",
+       "example": "REPORT RequestId: be35c917-e7a5-46f6-8cdb-22f217ad8070\tDuration: 1768.08 ms\tBilled Duration: 2180 ms\tMemory Size: 512 MB\tMax Memory Used: 194 MB\tInit Duration: 411.02 ms"
+      },
+      {
+       "count": 340,
+       "first_seen": "10:05:08",
+       "last_seen": "10:08:01",
+       "example": "{\"level\": \"INFO\", \"message\": \"order received\", \"release\": \"1.0.6\", \"order_id\": \"6b0f7f58-2880-4dd3-8b56-b1cf849802a4\", \"items\": 2}"
+      },
+      {
+       "count": 340,
+       "first_seen": "10:05:09",
+       "last_seen": "10:08:01",
+       "example": "{\"level\": \"INFO\", \"message\": \"payment started\", \"release\": \"1.0.6\", \"order_id\": \"6b0f7f58-2880-4dd3-8b56-b1cf849802a4\", \"amount_cents\": 24300}"
+      },
+      {
+       "count": 62,
+       "first_seen": "10:04:37",
+       "last_seen": "10:05:07",
+       "example": "{\"level\": \"INFO\", \"message\": \"order received\", \"release\": \"1.0.5\", \"order_id\": \"cb7ca9bd-52b9-4e53-a72c-87d3da1bad6d\", \"items\": 3}"
+      },
+      {
+       "count": 62,
+       "first_seen": "10:04:37",
+       "last_seen": "10:05:07",
+       "example": "{\"level\": \"INFO\", \"message\": \"payment started\", \"release\": \"1.0.5\", \"order_id\": \"cb7ca9bd-52b9-4e53-a72c-87d3da1bad6d\", \"amount_cents\": 28650}"
+      },
+      {
+       "count": 62,
+       "first_seen": "10:04:39",
+       "last_seen": "10:05:09",
+       "example": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"cb7ca9bd-52b9-4e53-a72c-87d3da1bad6d\", \"latency_ms\": 1542}"
+      },
+      {
+       "count": 62,
+       "first_seen": "10:04:39",
+       "last_seen": "10:05:09",
+       "example": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"cb7ca9bd-52b9-4e53-a72c-87d3da1bad6d\", \"amount_cents\": 28650}"
+      },
+      {
+       "count": 39,
+       "first_seen": "10:05:10",
+       "last_seen": "10:05:29",
+       "example": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"6b0f7f58-2880-4dd3-8b56-b1cf849802a4\", \"latency_ms\": 1595}"
+      },
+      {
+       "count": 39,
+       "first_seen": "10:05:10",
+       "last_seen": "10:05:29",
+       "example": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"6b0f7f58-2880-4dd3-8b56-b1cf849802a4\", \"amount_cents\": 24300}"
+      }
+     ]
+    }
+   },
+   "metrics-1": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "duration_max_ms",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "duration_max_ms",
+     "values": {
+      "10:04": 2524.6,
+      "10:05": 1892.5,
+      "10:06": 326.6,
+      "10:07": 321.7
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-2": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "errors",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "errors",
+     "values": {
+      "10:04": 0.0,
+      "10:05": 63.0,
+      "10:06": 117.0,
+      "10:07": 84.0
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-3": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "duration_avg_ms",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "duration_avg_ms",
+     "values": {
+      "10:04": 1530.6,
+      "10:05": 799.7,
+      "10:06": 223.0,
+      "10:07": 236.6
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-4": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "invocations",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "invocations",
+     "values": {
+      "10:04": 46.0,
+      "10:05": 118.0,
+      "10:06": 117.0,
+      "10:07": 84.0
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-5": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "throttles",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "throttles",
+     "values": {
+      "10:04": 0.0,
+      "10:05": 0.0,
+      "10:06": 0.0,
+      "10:07": 0.0
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-6": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "concurrency_max",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "concurrency_max",
+     "values": {
+      "10:04": 7.0,
+      "10:05": 5.0,
+      "10:06": 2.0,
+      "10:07": 2.0
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-7": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "payment_latency_max_ms",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "payment_latency_max_ms",
+     "values": {
+      "10:04": 2302.0,
+      "10:05": 1623.0,
+      "10:06": 322.0,
+      "10:07": 320.0
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-8": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "payment_latency_avg_ms",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "payment_latency_avg_ms",
+     "values": {
+      "10:04": 1478.3,
+      "10:05": 802.3,
+      "10:06": 218.3,
+      "10:07": 224.3
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-9": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "payment_failures",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "payment_failures",
+     "values": {
+      "10:04": 0.0,
+      "10:05": 62.0,
+      "10:06": 118.0,
+      "10:07": 117.0
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-10": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "table_write_units",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "table_write_units",
+     "values": {
+      "09:38": 0.0,
+      "09:39": 0.0,
+      "09:40": 0.0,
+      "09:41": 0.0,
+      "09:42": 0.0,
+      "09:43": 0.0,
+      "09:44": 0.0,
+      "09:45": 0.0,
+      "09:46": 0.0,
+      "09:47": 0.0,
+      "09:48": 0.0,
+      "09:49": 0.0,
+      "09:50": 0.0,
+      "09:51": 0.0,
+      "09:52": 0.0,
+      "09:53": 0.0,
+      "09:54": 0.0,
+      "09:55": 0.0,
+      "09:56": 0.0,
+      "09:57": 0.0,
+      "09:58": 0.0,
+      "09:59": 0.0,
+      "10:00": 0.0,
+      "10:01": 0.0,
+      "10:02": 0.0,
+      "10:03": 0.0,
+      "10:04": 430.0,
+      "10:05": 580.0
+     },
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "metrics-11": {
+    "tool": "read_metric",
+    "arguments": {
+     "name": "table_write_throttles",
+     "minutes": 30
+    },
+    "result": {
+     "from": "09:38:09",
+     "to": "10:08:09",
+     "metric": "table_write_throttles",
+     "values": {},
+     "note": "Minutes without data are left out. The last two minutes can be incomplete."
+    }
+   },
+   "logs-2": {
+    "tool": "search_logs",
+    "arguments": {
+     "text": "payment accepted",
+     "minutes": 15
+    },
+    "result": {
+     "from": "09:53:10",
+     "to": "10:08:10",
+     "count": 101,
+     "lines": [
+      {
+       "time": "10:04:39",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"cb7ca9bd-52b9-4e53-a72c-87d3da1bad6d\", \"latency_ms\": 1542}"
+      },
+      {
+       "time": "10:04:39",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"d914d642-733a-48a7-a533-26a725efc409\", \"latency_ms\": 1511}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"fac19177-7bc6-4f9a-9a94-ece76bd35568\", \"latency_ms\": 1604}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"568d41c1-bc23-4205-8f78-ba742079d3ab\", \"latency_ms\": 2302}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"4b31f531-4eee-4ea8-9697-e337f6df8acc\", \"latency_ms\": 1516}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"d1124ab7-85ed-4a77-a523-ac2bfcc6ea04\", \"latency_ms\": 2121}"
+      },
+      {
+       "time": "10:04:42",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"1b310473-ae88-4b7e-b798-e7a0f4be5a73\", \"latency_ms\": 2192}"
+      },
+      {
+       "time": "10:04:42",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"b1140cbb-e6fe-4847-b197-8fffc00944cc\", \"latency_ms\": 1335}"
+      },
+      {
+       "time": "10:04:42",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"da644f30-d926-4526-a122-cca2b432356a\", \"latency_ms\": 1310}"
+      },
+      {
+       "time": "10:04:43",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.5\", \"order_id\": \"edffa9a0-fcf9-480f-89f7-8a335b660a37\", \"latency_ms\": 1352}"
+      },
+      {
+       "time": "10:05:24",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"f771de51-f5de-463d-867e-cd3962a9a35a\", \"latency_ms\": 1312}"
+      },
+      {
+       "time": "10:05:25",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"b7c81b9f-ee98-4b15-b3d8-c36cfa65989d\", \"latency_ms\": 1598}"
+      },
+      {
+       "time": "10:05:25",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"e561f871-c0d3-49d2-9530-c2d8a0675e06\", \"latency_ms\": 1393}"
+      },
+      {
+       "time": "10:05:26",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"4c2f095a-5247-420c-b9a6-f810c89ee44d\", \"latency_ms\": 1605}"
+      },
+      {
+       "time": "10:05:26",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"d620c920-0698-4565-b9f0-eeb4b74ef9ad\", \"latency_ms\": 1427}"
+      },
+      {
+       "time": "10:05:26",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"19695b91-9710-4381-a058-6913528ebf08\", \"latency_ms\": 1263}"
+      },
+      {
+       "time": "10:05:27",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"53004257-d106-43c5-ae75-9a62fb7d6e8a\", \"latency_ms\": 1487}"
+      },
+      {
+       "time": "10:05:28",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"4f91f55d-905a-4749-8823-f901efaf9415\", \"latency_ms\": 1547}"
+      },
+      {
+       "time": "10:05:28",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"c8e6461e-b9f4-4a29-b250-dda1a0ce5072\", \"latency_ms\": 1605}"
+      },
+      {
+       "time": "10:05:29",
+       "message": "{\"level\": \"INFO\", \"message\": \"payment accepted\", \"release\": \"1.0.6\", \"order_id\": \"7fbd1025-04af-459c-ac11-39816eb81368\", \"latency_ms\": 1224}"
+      }
+     ],
+     "note": "Only the first and last 10 lines are shown."
+    }
+   },
+   "logs-3": {
+    "tool": "search_logs",
+    "arguments": {
+     "text": "order confirmed",
+     "minutes": 15
+    },
+    "result": {
+     "from": "09:53:10",
+     "to": "10:08:10",
+     "count": 101,
+     "lines": [
+      {
+       "time": "10:04:39",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"cb7ca9bd-52b9-4e53-a72c-87d3da1bad6d\", \"amount_cents\": 28650}"
+      },
+      {
+       "time": "10:04:39",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"d914d642-733a-48a7-a533-26a725efc409\", \"amount_cents\": 29850}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"fac19177-7bc6-4f9a-9a94-ece76bd35568\", \"amount_cents\": 35100}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"568d41c1-bc23-4205-8f78-ba742079d3ab\", \"amount_cents\": 74200}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"4b31f531-4eee-4ea8-9697-e337f6df8acc\", \"amount_cents\": 47100}"
+      },
+      {
+       "time": "10:04:41",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"d1124ab7-85ed-4a77-a523-ac2bfcc6ea04\", \"amount_cents\": 72400}"
+      },
+      {
+       "time": "10:04:42",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"1b310473-ae88-4b7e-b798-e7a0f4be5a73\", \"amount_cents\": 24300}"
+      },
+      {
+       "time": "10:04:42",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"b1140cbb-e6fe-4847-b197-8fffc00944cc\", \"amount_cents\": 1300}"
+      },
+      {
+       "time": "10:04:42",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"da644f30-d926-4526-a122-cca2b432356a\", \"amount_cents\": 34020}"
+      },
+      {
+       "time": "10:04:43",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.5\", \"order_id\": \"edffa9a0-fcf9-480f-89f7-8a335b660a37\", \"amount_cents\": 3900}"
+      },
+      {
+       "time": "10:05:24",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"f771de51-f5de-463d-867e-cd3962a9a35a\", \"amount_cents\": 49900}"
+      },
+      {
+       "time": "10:05:25",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"b7c81b9f-ee98-4b15-b3d8-c36cfa65989d\", \"amount_cents\": 1755}"
+      },
+      {
+       "time": "10:05:25",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"e561f871-c0d3-49d2-9530-c2d8a0675e06\", \"amount_cents\": 7020}"
+      },
+      {
+       "time": "10:05:26",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"4c2f095a-5247-420c-b9a6-f810c89ee44d\", \"amount_cents\": 77490}"
+      },
+      {
+       "time": "10:05:26",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"d620c920-0698-4565-b9f0-eeb4b74ef9ad\", \"amount_cents\": 25380}"
+      },
+      {
+       "time": "10:05:26",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"19695b91-9710-4381-a058-6913528ebf08\", \"amount_cents\": 59220}"
+      },
+      {
+       "time": "10:05:27",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"53004257-d106-43c5-ae75-9a62fb7d6e8a\", \"amount_cents\": 9100}"
+      },
+      {
+       "time": "10:05:28",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"4f91f55d-905a-4749-8823-f901efaf9415\", \"amount_cents\": 70350}"
+      },
+      {
+       "time": "10:05:28",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"c8e6461e-b9f4-4a29-b250-dda1a0ce5072\", \"amount_cents\": 11700}"
+      },
+      {
+       "time": "10:05:29",
+       "message": "{\"level\": \"INFO\", \"message\": \"order confirmed\", \"release\": \"1.0.6\", \"order_id\": \"7fbd1025-04af-459c-ac11-39816eb81368\", \"amount_cents\": 67200}"
+      }
+     ],
+     "note": "Only the first and last 10 lines are shown."
+    }
+   },
+   "logs-4": {
+    "tool": "search_logs",
+    "arguments": {
+     "text": "payment failed",
+     "minutes": 15
+    },
+    "result": {
+     "from": "09:53:10",
+     "to": "10:08:10",
+     "count": 301,
+     "lines": [
+      {
+       "time": "10:05:28",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"1d644032-3806-4de2-be51-f000cb2500f5\", \"provider_status\": 503, \"latency_ms\": 275}"
+      },
+      {
+       "time": "10:05:29",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"3eccdb86-42af-48ae-9a11-c3724e2048bf\", \"provider_status\": 503, \"latency_ms\": 301}"
+      },
+      {
+       "time": "10:05:29",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"4b0ad0dd-c263-4e36-97d0-6c7c3d8e1c73\", \"provider_status\": 503, \"latency_ms\": 220}"
+      },
+      {
+       "time": "10:05:29",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"36986e5a-85ed-4a29-b11e-00ea466b944f\", \"provider_status\": 503, \"latency_ms\": 212}"
+      },
+      {
+       "time": "10:05:30",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"6210a07b-bfb7-472c-8e2e-67a972d19bb8\", \"provider_status\": 503, \"latency_ms\": 266}"
+      },
+      {
+       "time": "10:05:31",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"a02fbdfb-8ae9-4065-a12c-ded7745dff61\", \"provider_status\": 503, \"latency_ms\": 224}"
+      },
+      {
+       "time": "10:05:31",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"fba91780-9d14-48ca-a257-f5f0a0c61ec1\", \"provider_status\": 503, \"latency_ms\": 155}"
+      },
+      {
+       "time": "10:05:32",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"557538f2-9491-4a1b-8346-ff9549c68c19\", \"provider_status\": 503, \"latency_ms\": 227}"
+      },
+      {
+       "time": "10:05:32",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"fc604491-4711-4afb-a3e3-4cbce94b46e4\", \"provider_status\": 503, \"latency_ms\": 275}"
+      },
+      {
+       "time": "10:05:33",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"c75a5819-8c2b-4c3e-a9a9-c2328fdc32fd\", \"provider_status\": 503, \"latency_ms\": 222}"
+      },
+      {
+       "time": "10:07:57",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"3ae52256-be8f-4a1c-b5b5-945b60f16eea\", \"provider_status\": 503, \"latency_ms\": 252}"
+      },
+      {
+       "time": "10:07:57",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"04604f08-23cb-4b86-96e1-06f4ffcc2e56\", \"provider_status\": 503, \"latency_ms\": 128}"
+      },
+      {
+       "time": "10:07:58",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"ac432e22-bbbf-492d-b798-22574736e7b6\", \"provider_status\": 503, \"latency_ms\": 176}"
+      },
+      {
+       "time": "10:07:58",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"11051ad7-60ba-4c6d-b847-869b60ed4a01\", \"provider_status\": 503, \"latency_ms\": 235}"
+      },
+      {
+       "time": "10:07:59",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"fdf9c1a5-dc66-4deb-a2ca-e328f13da525\", \"provider_status\": 503, \"latency_ms\": 202}"
+      },
+      {
+       "time": "10:07:59",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"4a921431-d37e-4acb-a2c6-4367e7409e42\", \"provider_status\": 503, \"latency_ms\": 307}"
+      },
+      {
+       "time": "10:08:00",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"20b37fc6-f576-449b-9843-41e15173b956\", \"provider_status\": 503, \"latency_ms\": 215}"
+      },
+      {
+       "time": "10:08:00",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"5c180273-2a7b-4e9e-b287-7b111d0c8891\", \"provider_status\": 503, \"latency_ms\": 261}"
+      },
+      {
+       "time": "10:08:01",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"84700420-1928-4c16-bcfe-08ce9bb932c5\", \"provider_status\": 503, \"latency_ms\": 156}"
+      },
+      {
+       "time": "10:08:01",
+       "message": "{\"level\": \"ERROR\", \"message\": \"payment failed\", \"release\": \"1.0.6\", \"order_id\": \"19a9ff17-0896-4efd-882b-4970b8d32913\", \"provider_status\": 503, \"latency_ms\": 166}"
+      }
+     ],
+     "note": "Only the first and last 10 lines are shown."
+    }
+   },
+   "logs-5": {
+    "tool": "search_logs",
+    "arguments": {
+     "text": "payment provider returned 503",
+     "minutes": 15
+    },
+    "result": {
+     "from": "09:53:10",
+     "to": "10:08:10",
+     "count": 301,
+     "lines": [
+      {
+       "time": "10:05:28",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:29",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:29",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:29",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:30",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:31",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:31",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:32",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:32",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:05:33",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:07:57",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:07:57",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:07:58",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:07:58",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:07:59",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:07:59",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:08:00",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:08:00",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:08:01",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      },
+      {
+       "time": "10:08:01",
+       "message": "[ERROR] PaymentError: payment provider returned 503\nTraceback (most recent call last):\n\u00a0\u00a0File \"/var/task/app.py\", line 39, in handler\n\u00a0\u00a0\u00a0\u00a0payment_id = charge(order_id, amount)\n\u00a0\u00a0File \"/var/task/app.py\", line 84, in charge\n\u00a0\u00a0\u00a0\u00a0raise PaymentError(f\"payment provider returned {status}\")"
+      }
+     ],
+     "note": "Only the first and last 10 lines are shown."
+    }
+   },
+   "changes-3": {
+    "tool": "list_changes",
+    "arguments": {
+     "minutes": 120
+    },
+    "result": {
+     "from": "08:08:08",
+     "to": "10:08:08",
+     "changes": [
+      {
+       "time": "09:10:38",
+       "action": "UpdateFunctionConfiguration",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"timeout\": 1, \"environment\": {}}"
+      },
+      {
+       "time": "09:10:40",
+       "action": "PublishVersion",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"description\": \"release 1.0.5\"}"
+      },
+      {
+       "time": "09:10:41",
+       "action": "UpdateAlias",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"name\": \"live\", \"functionVersion\": \"15\"}"
+      },
+      {
+       "time": "09:14:01",
+       "action": "UpdateFunctionCode",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"publish\": false, \"dryRun\": false}"
+      },
+      {
+       "time": "09:14:03",
+       "action": "UpdateFunctionConfiguration",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"timeout\": 10, \"memorySize\": 512, \"environment\": {}}"
+      },
+      {
+       "time": "09:14:05",
+       "action": "UpdateAlias",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"name\": \"live\", \"functionVersion\": \"16\"}"
+      },
+      {
+       "time": "09:14:05",
+       "action": "PublishVersion",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"description\": \"release 1.0.5\"}"
+      },
+      {
+       "time": "09:19:10",
+       "action": "SetAlarmState",
+       "service": "monitoring",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"alarmName\": \"incident-investigator-shop-1-orders-errors\", \"stateValue\": \"ALARM\", \"stateReason\": \"Repeated alarm\"}"
+      },
+      {
+       "time": "10:05:02",
+       "action": "UpdateFunctionCode",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"publish\": false, \"dryRun\": false}"
+      },
+      {
+       "time": "10:05:07",
+       "action": "PublishVersion",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"description\": \"release 1.0.6\"}"
+      },
+      {
+       "time": "10:05:07",
+       "action": "UpdateAlias",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"name\": \"live\", \"functionVersion\": \"17\"}"
+      }
+     ],
+     "note": "CloudTrail can be 15 minutes late. Changes after 09:53:08 can still be missing."
+    }
+   },
+   "changes-4": {
+    "tool": "list_changes",
+    "arguments": {
+     "minutes": 120
+    },
+    "result": {
+     "from": "08:08:28",
+     "to": "10:08:28",
+     "changes": [
+      {
+       "time": "09:10:38",
+       "action": "UpdateFunctionConfiguration",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"timeout\": 1, \"environment\": {}}"
+      },
+      {
+       "time": "09:10:40",
+       "action": "PublishVersion",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"description\": \"release 1.0.5\"}"
+      },
+      {
+       "time": "09:10:41",
+       "action": "UpdateAlias",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"name\": \"live\", \"functionVersion\": \"15\"}"
+      },
+      {
+       "time": "09:14:01",
+       "action": "UpdateFunctionCode",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"publish\": false, \"dryRun\": false}"
+      },
+      {
+       "time": "09:14:03",
+       "action": "UpdateFunctionConfiguration",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"timeout\": 10, \"memorySize\": 512, \"environment\": {}}"
+      },
+      {
+       "time": "09:14:05",
+       "action": "UpdateAlias",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"name\": \"live\", \"functionVersion\": \"16\"}"
+      },
+      {
+       "time": "09:14:05",
+       "action": "PublishVersion",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"description\": \"release 1.0.5\"}"
+      },
+      {
+       "time": "09:19:10",
+       "action": "SetAlarmState",
+       "service": "monitoring",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"alarmName\": \"incident-investigator-shop-1-orders-errors\", \"stateValue\": \"ALARM\", \"stateReason\": \"Repeated alarm\"}"
+      },
+      {
+       "time": "10:05:02",
+       "action": "UpdateFunctionCode",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"publish\": false, \"dryRun\": false}"
+      },
+      {
+       "time": "10:05:07",
+       "action": "PublishVersion",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"description\": \"release 1.0.6\"}"
+      },
+      {
+       "time": "10:05:07",
+       "action": "UpdateAlias",
+       "service": "lambda",
+       "actor": "incident-investigator-dev",
+       "via": "direct",
+       "details": "{\"functionName\": \"incident-investigator-shop-1-orders\", \"name\": \"live\", \"functionVersion\": \"17\"}"
+      }
+     ],
+     "note": "CloudTrail can be 15 minutes late. Changes after 09:53:28 can still be missing."
+    }
+   },
+   "runbooks-1": {
+    "tool": "search_runbooks",
+    "arguments": {
+     "query": "how to write incident postmortem evidence timeline customer impact root cause confidence and follow-up actions"
+    },
+    "result": {
+     "passages": [
+      {
+       "runbook": "writing-postmortems.md",
+       "text": "# Writing postmortems\n\nFor the engineer or agent who drafts the postmortem.\n\n## Principles\n\n- Blameless: describe what the system allowed, not who made a mistake. Name releases and settings, not people.\n- Every claim needs a source, such as a log line, a metric or a recorded change. Mark what is assumed.\n- Write for a colleague who wasn't there. Give times in UTC, and real numbers.\n\n## Impact\n\n- Say what customers noticed, for how long, and how many requests failed out of how many.\n- Failed requests are not the same as affected customers. One customer may have tried several times.\n- Say clearly whether money or data is affected, and what is still being checked.\n\n## Follow-up actions\n\n- Each action needs an owner, a date and a way to see that it is done. Leave the owner open in a draft.\n- Sort them: first stop the damage, then repair what was left behind, then prevent it from happening again, then notice it sooner.\n- Prefer actions that change the system over reminders to be careful.\n- Three to six actions are enough. A long list doesn't get done.\n\n## Open questions\n\n- List what is unknown and how it could be found out.\n- If the cause isn't certain, say so in the summary as well, not only at the end."
+      },
+      {
+       "runbook": "payment-provider.md",
+       "text": "# Payment provider problems\n\nFor failed, rejected or slow payments. The provider is an outside company, so we see only our own calls to it.\n\n## Is it the provider or us?\n\n- Answers in the 500 range mean that the provider failed. Answers in the 400 range mean that it rejected what we sent.\n- Compare our payment latency and failures with the time before the incident.\n- Check whether we released something that touches the payment request. If the same version made successful payments before, a release is an unlikely cause.\n- Look at the provider's status page, and ask its support line. Give them a time range in UTC and a few order IDs.\n\n## While the provider has problems\n\n- Tell the shop team, so that customers see a clear message instead of an endless wait.\n- Don't roll back our service if it isn't the cause. It costs time and hides the evidence.\n- Don't retry in a tight loop. It adds load to a provider that is already struggling. Retry later, with growing pauses and a fixed maximum.\n- If the outage lasts, accept orders without payment and collect the payment later, if the business agrees.\n\n## Reconcile payments afterwards\n\n- A failed or cut-off call doesn't prove that no money was taken. The provider may have finished the payment after we stopped waiting.\n- Export the provider's transactions for the time range and match them with our stored orders by order ID."
+      },
+      {
+       "runbook": "lambda-errors-and-timeouts.md",
+       "text": "# Lambda errors and timeouts\n\nFor a function that fails or is cut off while it works. If requests are refused before the function starts, see the Lambda throttling runbook.\n\n## Tell errors and timeouts apart\n\n- An error raised by the code leaves an exception with a traceback in the log. The last line of the traceback inside our own code shows the step that failed.\n- A timeout leaves no exception. The platform's REPORT line ends with `Status: timeout`, and the duration equals the configured limit.\n- A function that is stopped by the platform for another reason also has no traceback. The REPORT line names the reason.\n- Compare the duration with the time before the incident. A sudden flat line at one value points to a limit. A slow rise points to something that the function waits for.\n\n## Get back to a working state\n\n- If the failure began with a new version, move the `live` alias back to the last version that worked. This takes seconds and needs no build.\n- Roll back first and look for the defect afterwards. Keep the failing version, because it is needed to reproduce the problem.\n- If a setting was changed, publish a new version with the old value and move the alias. Editing the unpublished version alone changes nothing for customers.\n- Don't raise the timeout to hide a slow dependency. Callers then wait longer, and more copies of the function run at the same time.\n\n## After the errors stop"
+      }
+     ]
+    }
+   },
+   "runbooks-2": {
+    "tool": "search_runbooks",
+    "arguments": {
+     "query": "downstream third-party payment provider HTTP 503 failures escalate provider safe recovery charge reconciliation idempotency retries monitoring"
+    },
+    "result": {
+     "passages": [
+      {
+       "runbook": "payment-provider.md",
+       "text": "# Payment provider problems\n\nFor failed, rejected or slow payments. The provider is an outside company, so we see only our own calls to it.\n\n## Is it the provider or us?\n\n- Answers in the 500 range mean that the provider failed. Answers in the 400 range mean that it rejected what we sent.\n- Compare our payment latency and failures with the time before the incident.\n- Check whether we released something that touches the payment request. If the same version made successful payments before, a release is an unlikely cause.\n- Look at the provider's status page, and ask its support line. Give them a time range in UTC and a few order IDs.\n\n## While the provider has problems\n\n- Tell the shop team, so that customers see a clear message instead of an endless wait.\n- Don't roll back our service if it isn't the cause. It costs time and hides the evidence.\n- Don't retry in a tight loop. It adds load to a provider that is already struggling. Retry later, with growing pauses and a fixed maximum.\n- If the outage lasts, accept orders without payment and collect the payment later, if the business agrees.\n\n## Reconcile payments afterwards\n\n- A failed or cut-off call doesn't prove that no money was taken. The provider may have finished the payment after we stopped waiting.\n- Export the provider's transactions for the time range and match them with our stored orders by order ID.\n- Charged but not stored: store the order, or refund it. Stored but not charged: ask the customer to pay again.\n- Before repeating orders, make sure that each payment request carries the order ID as an idempotency key. Otherwise customers can be charged twice.\n\n## Prevent the next one\n\n- Set a time limit on the payment call that is shorter than the function's own time limit, so that the function can still record what happened.\n- Add a circuit breaker that stops calling the provider after repeated failures."
+      },
+      {
+       "runbook": "lambda-throttling.md",
+       "text": "## After the throttling stops\n\n- Callers with retries send a wave of repeated requests. Watch the database and the payment provider during the first minutes.\n- Callers without retries have lost their requests. Collect them from the caller's log, because our log doesn't have them.\n- Set an alarm on concurrency at 80 percent of the limit, so that the next case is noticed before requests are refused."
+      }
+     ]
+    }
+   }
+  },
+  "usage": {
+   "logs": {
+    "requests": 3,
+    "rejected": 0,
+    "input_tokens": 11895,
+    "output_tokens": 1760
+   },
+   "metrics": {
+    "requests": 2,
+    "rejected": 0,
+    "input_tokens": 3418,
+    "output_tokens": 2599
+   },
+   "changes": {
+    "requests": 2,
+    "rejected": 0,
+    "input_tokens": 3849,
+    "output_tokens": 1742
+   },
+   "writer": {
+    "requests": 4,
+    "rejected": 0,
+    "input_tokens": 51941,
+    "output_tokens": 2138
+   }
+  },
+  "provider": "openai"
+ }
+}

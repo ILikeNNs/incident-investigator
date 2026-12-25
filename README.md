@@ -2,29 +2,27 @@
 
 When a CloudWatch alarm fires, a crew of AI agents investigates it. They read the logs, metrics and recent changes, find the likely root cause and draft a postmortem for an engineer to review. They never change anything themselves.
 
-> **Status: in progress.** A real alarm in AWS now leads to an emailed postmortem draft with no manual step, and a first evaluation is done. The demo is next, and the final evaluation on held-out faults follows when the instructions are final.
+> **Status:** everything below works, with OpenAI models standing in for Claude while this AWS account waits for Bedrock access. The final evaluation on six held-out faults follows with Claude.
 
-| Part | State |
-|---|---|
-| Restricted AWS access | Done |
-| Demo app with 10 injectable faults and a false alarm | Done |
-| Read-only investigation tools | Done |
-| Agents: log analyst, metrics analyst, change detective, postmortem writer | Done |
-| Runbooks in a Bedrock Knowledge Base | Done |
-| Hosting on AgentCore Runtime, started by the alarm | Done |
-| Evaluation on the five tuning faults | Done |
-| Demo command | Next |
-| Evaluation on the six held-out faults, with Claude | Waits for Bedrock access |
+**See it without AWS:** after [step 1](#try-it-yourself), `python scripts/demo.py --recorded` shows a real run, and [this is the postmortem](docs/sample-postmortem.md) that the crew wrote.
 
 ## How it works
 
-```
-Demo shop (Lambda + DynamoDB) ──> CloudWatch alarm ──> EventBridge ──> trigger Lambda
-                                                                            │
-                                                                            ▼
-                       ┌─ Log analyst ──────┐                       AgentCore Runtime
-                       ├─ Metrics analyst ──┼──> Postmortem writer ──> report by email
-                       └─ Change detective ─┘      (with runbooks)
+```mermaid
+flowchart LR
+    shop["Demo shop<br/>Lambda + DynamoDB"] --> alarm["CloudWatch<br/>alarm"] --> bus["EventBridge"] --> trigger["Trigger<br/>Lambda"]
+    trigger --> crew
+    trigger -. "not delivered" .-> dlq["Dead-letter<br/>queue"]
+    subgraph crew ["Crew on AgentCore Runtime"]
+        logs["Log analyst"] --> writer["Postmortem<br/>writer"]
+        metrics["Metrics analyst"] --> writer
+        changes["Change detective"] --> writer
+    end
+    logs -. "read only" .-> cwl["CloudWatch Logs"]
+    metrics -. "read only" .-> cwm["CloudWatch metrics"]
+    changes -. "read only" .-> trail["CloudTrail and<br/>current settings"]
+    writer -.-> kb["Runbooks in a<br/>Knowledge Base"]
+    writer --> report["Report in S3<br/>and by email"]
 ```
 
 - **Trigger:** each alarm is recorded once, and a cooldown of 30 minutes keeps a flapping alarm from paying for repeated investigations. Alarms that can't be delivered go to a dead-letter queue.
@@ -32,6 +30,29 @@ Demo shop (Lambda + DynamoDB) ──> CloudWatch alarm ──> EventBridge ─�
 - **Agents** are built with [Strands](https://strandsagents.com). The target is Claude on Amazon Bedrock. OpenAI models are used during development, and the provider is a single setting.
 - **Least privilege:** each specialist reads AWS with its own role, limited to its kind of data. Only the crew's main role can read the OpenAI key, and that role can't read any logs, metrics or changes. A permissions boundary caps every role in the project. `scripts/deploy_crew.py --check` tries all of this from inside the hosted crew.
 - **Evidence:** every claim in a postmortem has to cite a log line, metric or change that the tools returned.
+
+## Demo
+
+`python scripts/demo.py` sends normal orders, publishes a harmless release as a distraction, takes the payment provider down and waits for the hosted crew. Then it shows the injected fault next to the crew's answer, and restores the shop:
+
+```
+Injected       Payment provider returns 503
+Crew's answer  downstream dependency, function:incident-investigator-lab-payment-provider, not caused by a change
+Result         CORRECT
+Confidence     medium
+Root cause     A server-side failure in function:incident-investigator-lab-payment-provider most likely caused
+               payment charge calls to return HTTP 503 starting at 10:05:28 UTC, 21 seconds after release 1.0.6
+               went live and after that release had already charged and confirmed orders successfully.
+First action   Now: Check the provider status page and open a support case with the observed UTC window and sample
+               order IDs. Ask for the cause and scope of the 503s and record the provider's response. (payment-
+               provider.md)
+Time           alarm 76 s after the fault, report 149 s after the alarm
+Models         gpt-6-luna, gpt-6.2-sol
+Success rate   25 of 25 in the live evaluation of 2026-12-25 on 5 faults (95% interval 87% to 100%)
+Full report    docs/sample-postmortem.md
+```
+
+It worked three times in a row, with the right answer each time. The one above is the first of them, and the one behind `--recorded`.
 
 ## The demo shop
 
@@ -108,76 +129,69 @@ How to read this:
 
 Every single run is in [`evaluation/results/`](evaluation/results/). `python -m evaluation report <file>` prints the tables again.
 
-## Try it
+## Known limits
 
-You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the AWS CLI 2.32 or later. The region is `eu-west-1`.
+- **One small app with invented faults.** The results say little about larger systems, or about incidents with several causes.
+- **The results so far are tuning results.** The six held-out faults, including a false alarm, have not been run yet.
+- **Code checks that evidence exists, not that it supports the claim.** The report shows the data next to each cause, but a person has to judge it.
+- **CloudTrail can be 15 minutes late.** The crew then still sees that a setting is wrong, but maybe not who changed it and when.
+- **Only the demo shops are covered.** The tools know the shape of this app: one function, one table, one role.
+- **The crew suggests, people act.** It can't repair anything, on purpose.
 
-1. Install the dependencies and run the tests:
+## Try it yourself
 
-   ```
-   uv venv --python 3.12
-   uv pip install -r requirements-dev.txt
-   uv run --no-project pytest
-   ```
+You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/), the AWS CLI 2.32 or later, and an OpenAI key. The region is `eu-west-1`. Run everything in the repository's folder.
 
-2. As an administrator, create the project's restricted user, then give it a console password and MFA:
+**1. Install and test.** This needs no AWS account:
 
-   ```
-   aws cloudformation deploy --region eu-west-1 --stack-name incident-investigator-access --template-file infra/iam-access.yaml --capabilities CAPABILITY_NAMED_IAM
-   ```
+```
+uv venv --python 3.12
+uv pip install -r requirements-dev.txt
+uv run --no-project pytest
+uv run --no-project python scripts/demo.py --recorded
+```
 
-3. Sign in as that user, then deploy the shop and break it:
+**2. Create the restricted user.** Run this as an administrator. Then give the user `incident-investigator-dev` a console password and MFA in the AWS console:
 
-   ```
-   aws login --profile incident-investigator-dev
-   uv run --no-project python -m lab deploy
-   uv run --no-project python -m lab traffic --seconds 60
-   uv run --no-project python -m lab prove timeout --rounds 1
-   ```
+```
+aws cloudformation deploy --region eu-west-1 --stack-name incident-investigator-access --template-file infra/iam-access.yaml --capabilities CAPABILITY_NAMED_IAM
+```
 
-4. Run the crew on a recorded incident. This needs an OpenAI key in `OPENAI_API_KEY` but no AWS account, and costs about $0.16:
+**3. Sign in as that user and deploy.** Setup asks for the OpenAI key and your email address. Click the link in the email that AWS sends you:
 
-   ```
-   uv run --no-project python -m crew tests/recordings/payment-down.json.gz
-   ```
+```
+aws configure set region eu-west-1 --profile incident-investigator-dev
+aws login --profile incident-investigator-dev
+uv run --no-project python -m lab deploy
+uv run --no-project python scripts/deploy_runbooks.py
+uv run --no-project python scripts/deploy_crew.py --setup
+uv run --no-project python scripts/deploy_crew.py
+uv run --no-project python scripts/deploy_crew.py --check
+```
 
-5. Optional: put the runbooks into a Knowledge Base, check it, and let the crew search there:
+**4. Run the demo.** From now on, every alarm of a demo shop starts an investigation for about $0.15. `scripts/deploy_crew.py --pause` stops that:
 
-   ```
-   uv run --no-project python scripts/deploy_runbooks.py
-   uv run --no-project python scripts/check_runbooks.py
-   uv run --no-project python -m crew tests/recordings/payment-down.json.gz --knowledge-base
-   ```
+```
+uv run --no-project python scripts/demo.py
+```
 
-6. Optional: host the crew. This needs the Knowledge Base from step 5. Create the storage, enter the OpenAI key and your email address, then deploy:
+**5. Run the evaluation.** Each mode costs about $3.50. It needs the OpenAI key in the environment variable `OPENAI_API_KEY`. Live mode takes about 25 minutes:
 
-   ```
-   uv run --no-project python scripts/deploy_crew.py --storage
-   aws secretsmanager put-secret-value --secret-id incident-investigator-openai-key --secret-string <key> --profile incident-investigator-dev
-   aws sns subscribe --topic-arn <Topic output of the stack> --protocol email --notification-endpoint <address> --profile incident-investigator-dev
-   uv run --no-project python scripts/deploy_crew.py
-   uv run --no-project python scripts/deploy_crew.py --check
-   uv run --no-project python scripts/check_hosted.py
-   ```
+```
+uv run --no-project python -m evaluation replay
+uv run --no-project python -m evaluation live
+```
 
-   From then on, every alarm of a demo shop starts a paid investigation. `scripts/deploy_crew.py --pause` stops that.
+**6. Remove everything,** including the reports and the stored key. Before the last command, delete the user's password and MFA device in the AWS console, and sign in as the administrator:
 
-7. Optional: run the evaluation. Each mode costs about $3.50 with OpenAI. Live mode takes about 25 minutes and needs steps 3 and 5:
+```
+uv run --no-project python scripts/deploy_crew.py --delete
+uv run --no-project python scripts/deploy_runbooks.py --delete
+uv run --no-project python -m lab delete --all
+aws cloudformation delete-stack --region eu-west-1 --stack-name incident-investigator-access
+```
 
-   ```
-   uv run --no-project python -m evaluation replay
-   uv run --no-project python -m evaluation live
-   ```
-
-8. Remove everything except the restricted user. Leave out what you didn't deploy:
-
-   ```
-   uv run --no-project python scripts/deploy_crew.py --delete
-   uv run --no-project python scripts/deploy_runbooks.py --delete
-   uv run --no-project python -m lab delete --all
-   ```
-
-`python -m lab --help` lists all commands.
+More commands: `python -m lab --help` breaks and restores shops by hand, and `python -m crew tests/recordings/timeout.json.gz` runs the crew on one recorded incident.
 
 ## Repository
 
@@ -191,7 +205,9 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
 | `lab/` | Deploys shops, sends traffic, injects faults and restores the shop |
 | `runbooks/` | What the writer can look up |
 | `scripts/deploy_runbooks.py`, `scripts/check_runbooks.py` | Creates or removes the Knowledge Base, and checks its answers |
+| `scripts/demo.py` | The demo, live or recorded |
 | `scripts/deploy_crew.py`, `scripts/check_hosted.py` | Hosts the crew, and tests the way from a real alarm to the report |
+| `docs/` | A complete sample run: the postmortem, and all data behind it |
 | `scripts/check_models.py` | Checks that Strands can drive the chosen models with tools and structured output |
 | `scripts/check_tools.py` | Breaks a shop in every way and checks what the tools report |
-| `tests/` | Unit tests, and recordings of real faults |
+| `tests/` | Unit tests, template checks, and recordings of real faults |

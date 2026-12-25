@@ -1,7 +1,9 @@
 """Steady test traffic: invented orders sent to a shop's live version."""
 
+import ctypes
 import json
 import random
+import sys
 import threading
 import time
 import uuid
@@ -27,6 +29,13 @@ def order() -> dict:
     if random.random() < 0.4:
         result["discount_code"] = "WELCOME10"
     return result
+
+
+def _stay_awake() -> None:
+    """Keep Windows out of standby, which would stop the orders. Holds until the calling thread ends."""
+    if sys.platform == "win32":
+        continuous, system_required = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(continuous | system_required))
 
 
 class Traffic:
@@ -56,6 +65,7 @@ class Traffic:
         return Counter(outcome for sent, outcome in list(self.results) if sent >= since)
 
     def _run(self) -> None:
+        _stay_awake()
         while not self._stop.wait(self.interval):
             self._pool.submit(self._send)
 
