@@ -1,0 +1,79 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Runbooks that the postmortem writer can search - a bucket with the Markdown files and a Bedrock Managed
+  Knowledge Base that reads them. Deploy with scripts/deploy_runbooks.py, as stack "incident-investigator-runbooks".
+
+Metadata:
+  AWSToolsMetrics: { AWSAgentToolkit: aws-cloudformation@3 }
+
+Resources:
+  Files:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete  # copies of the files in the repository, and the project must be removable
+    UpdateReplacePolicy: Delete
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+
+  FilesHttpsOnly:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Files
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Files.Arn, !Sub "${Files.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  ReaderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-reader"
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/incident-investigator-boundary"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: bedrock.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
+              ArnLike: { "aws:SourceArn": !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*" }
+      Policies:
+        - PolicyName: read-runbooks
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: "s3:ListBucket", Resource: !GetAtt Files.Arn }
+              - { Effect: Allow, Action: "s3:GetObject", Resource: !Sub "${Files.Arn}/*" }
+
+  KnowledgeBase:
+    Type: AWS::Bedrock::KnowledgeBase
+    Properties:
+      Name: !Ref AWS::StackName
+      RoleArn: !GetAtt ReaderRole.Arn
+      KnowledgeBaseConfiguration:
+        Type: MANAGED
+        ManagedKnowledgeBaseConfiguration: { EmbeddingModelType: MANAGED }
+
+  Source:
+    Type: AWS::Bedrock::DataSource
+    Properties:
+      Name: runbooks
+      KnowledgeBaseId: !Ref KnowledgeBase
+      DataSourceConfiguration:
+        Type: MANAGED_KNOWLEDGE_BASE_CONNECTOR
+        ManagedKnowledgeBaseConnectorConfiguration:
+          ConnectorParameters:
+            type: S3
+            version: "1"
+            connectionConfiguration: { bucketName: !Ref Files, bucketOwnerAccountId: !Ref AWS::AccountId }
+
+Outputs:
+  Bucket: { Value: !Ref Files }
+  KnowledgeBaseId: { Value: !Ref KnowledgeBase }
+  DataSourceId: { Value: !GetAtt Source.DataSourceId }

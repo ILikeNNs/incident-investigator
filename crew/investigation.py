@@ -26,6 +26,7 @@ from crew.reports import (
     postmortem_problems,
     report_problems,
 )
+from crew.runbooks import LocalRunbooks, Runbooks
 from crew.telemetry import Telemetry, redact
 from crew.tools import Toolbox
 
@@ -58,8 +59,10 @@ class AgentFailed(RuntimeError):
     pass
 
 
-async def investigate(telemetry: Telemetry, alarm: Alarm, provider: str, *, open_model=open_model) -> Investigation:
-    toolbox = Toolbox(telemetry)
+async def investigate(
+    telemetry: Telemetry, alarm: Alarm, provider: str, *, runbooks: Runbooks | None = None, open_model=open_model
+) -> Investigation:
+    toolbox = Toolbox(telemetry, runbooks or LocalRunbooks())
     resources = known_resources(telemetry.shop, await asyncio.to_thread(_any_settings, telemetry))
     situation = _situation(alarm, telemetry, resources)
     meters = {name: Meter() for name in (*prompts.SPECIALISTS, "writer")}
@@ -120,7 +123,13 @@ async def investigate(telemetry: Telemetry, alarm: Alarm, provider: str, *, open
     }
     async with asyncio.timeout(AGENT_SECONDS), open_model(provider, "writer", meters["writer"]) as model:
         postmortem, problems = await _ask(
-            Agent(name="writer", model=model, tools=[tool(read_evidence)], system_prompt=prompts.WRITER, callback_handler=None),
+            Agent(
+                name="writer",
+                model=model,
+                tools=[tool(read_evidence), tool(_safe(toolbox.search_runbooks, telemetry.account))],
+                system_prompt=prompts.WRITER,
+                callback_handler=None,
+            ),
             f"{situation}\n\nThe specialists' material:\n{json.dumps(material, indent=1)}",
             Postmortem,
             lambda postmortem: postmortem_problems(postmortem, toolbox.evidence, resources),

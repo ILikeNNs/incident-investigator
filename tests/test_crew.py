@@ -188,3 +188,21 @@ def test_code_limits_the_confidence():
     assert confidence(root_cause=one_source)[0] == "low"  # blames a change without citing one
     assert confidence(confidence="low", root_cause=one_source) == ("low", [])
     assert Finding(**one_source).evidence == ["logs-1", "logs-2"]
+
+
+def test_the_writer_gets_runbooks_but_cannot_use_them_as_evidence():
+    search = ("search_runbooks", {"query": "function reaches its time limit"})
+    wrong = ("Postmortem", postmortem(root_cause={"statement": "x", "evidence": ["runbooks-1"]}))
+    found, seen = run(script(writer=[search, wrong, ("Postmortem", postmortem())]))
+    assert "lambda-errors-and-timeouts.md" in seen["writer"][1]
+    assert "runbooks-1 can't be cited" in seen["writer"][2]
+    assert not found.problems and found.confidence == "high"
+
+
+def test_a_broken_runbook_search_does_not_stop_the_writer(monkeypatch):
+    def refuse(*_):
+        raise PermissionError(f"no access in {ACCOUNT}")
+
+    monkeypatch.setattr(inv.LocalRunbooks, "search", refuse)
+    found, seen = run(script(writer=[("search_runbooks", {"query": "x"}), ("Postmortem", postmortem())]))
+    assert found.confidence == "high" and "no access in <account>" in seen["writer"][1]

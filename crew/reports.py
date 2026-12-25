@@ -61,7 +61,9 @@ class Postmortem(BaseModel):
     root_cause: Finding
     contributing: list[Finding] = Field(description="Other facts that support the root cause")
     ruled_out: list[Finding] = Field(description="Other explanations that were considered, and what speaks against them")
-    follow_ups: list[str] = Field(description="Concrete actions for the engineers. Nothing has been changed yet.")
+    follow_ups: list[str] = Field(
+        description="Three to six concrete actions for the engineers, most urgent first. Name the runbook file behind an action, if any."
+    )
     open_questions: list[str] = Field(description="What is still unknown, including missing reports and unknown times of changes")
 
 
@@ -85,11 +87,13 @@ def report_problems(report: SpecialistReport, evidence: dict[str, Any], group: s
 
 
 def postmortem_problems(postmortem: Postmortem, evidence: dict[str, Any], resources: dict[str, str]) -> list[str]:
-    problems = _evidence_problems([postmortem.root_cause, *postmortem.contributing, *postmortem.ruled_out], set(evidence))
+    mentioned = set(re.findall(r"\b(?:logs|metrics|changes|runbooks)-\d+\b", postmortem.model_dump_json()))
+    unknown = sorted(mentioned - set(evidence))
+    evidence = {evidence_id for evidence_id in evidence if not evidence_id.startswith("runbooks-")}  # advice proves nothing
+    problems = _evidence_problems([postmortem.root_cause, *postmortem.contributing, *postmortem.ruled_out], evidence)
     for entry in postmortem.timeline:
-        problems += _evidence_problems([Finding(statement=entry.event, evidence=entry.evidence)], set(evidence))
-    mentioned = set(re.findall(r"\b(?:logs|metrics|changes)-\d+\b", postmortem.model_dump_json()))
-    if unknown := sorted(mentioned - set(evidence)):
+        problems += _evidence_problems([Finding(statement=entry.event, evidence=entry.evidence)], evidence)
+    if unknown:
         problems.append(f"The text mentions evidence that doesn't exist: {', '.join(unknown)}.")
     if postmortem.resource not in {*resources, UNKNOWN}:
         problems.append(f"resource {postmortem.resource!r} is not on the list. Use one of {[*resources, UNKNOWN]}.")
@@ -106,7 +110,7 @@ def drop_unproven(findings: list[Finding], evidence: set[str]) -> list[Finding]:
 def limit_confidence(postmortem: Postmortem, problems: list[str]) -> tuple[Confidence, list[str]]:
     """The highest confidence that the cited evidence allows, and why it is lower than the writer's."""
     cited = {evidence_id for finding in (postmortem.root_cause, *postmortem.contributing) for evidence_id in finding.evidence}
-    groups = {evidence_id.rpartition("-")[0] for evidence_id in cited}
+    groups = {evidence_id.rpartition("-")[0] for evidence_id in cited} - {"runbooks"}
     limits: list[tuple[Confidence, str]] = []
     if problems:
         limits.append(("low", "the postmortem still failed its checks after a correction"))

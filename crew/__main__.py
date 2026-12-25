@@ -14,16 +14,26 @@ from dataclasses import asdict
 from datetime import timedelta
 from pathlib import Path
 
+import boto3
+
 from crew.investigation import Alarm, investigate
-from crew.models import MODELS
+from crew.models import MODELS, REGION
 from crew.render import markdown
+from crew.runbooks import KnowledgeBaseRunbooks, LocalRunbooks, Runbooks
 from crew.telemetry import RecordedTelemetry
 
 # What stops working for --break, to see how the crew copes.
 READS = {"logs": ["logs"], "metrics": ["metric"], "changes": ["changes", "versions", "settings"]}
 
 
-async def run(path: Path, provider: str, number: int, broken: list[str]) -> bool:
+def knowledge_base(profile: str) -> KnowledgeBaseRunbooks:
+    session = boto3.Session(profile_name=profile, region_name=REGION)
+    stack = session.client("cloudformation").describe_stacks(StackName="incident-investigator-runbooks")["Stacks"][0]
+    outputs = {output["OutputKey"]: output["OutputValue"] for output in stack["Outputs"]}
+    return KnowledgeBaseRunbooks(session.client("bedrock-agent-runtime"), outputs["KnowledgeBaseId"])
+
+
+async def run(path: Path, provider: str, number: int, broken: list[str], runbooks: Runbooks) -> bool:
     telemetry = RecordedTelemetry(path)
 
     def refuse(*_):
@@ -39,7 +49,7 @@ async def run(path: Path, provider: str, number: int, broken: list[str]) -> bool
     )
     name, started = path.name.removesuffix(".json.gz"), time.monotonic()
     try:
-        found = await investigate(telemetry, alarm, provider)
+        found = await investigate(telemetry, alarm, provider, runbooks=runbooks)
     except Exception as error:  # noqa: BLE001 - one failed run must not stop the others
         print(f"{name} #{number}: FAILED {type(error).__name__}: {str(error)[:400]}")
         return False
@@ -62,8 +72,8 @@ async def run(path: Path, provider: str, number: int, broken: list[str]) -> bool
     return True
 
 
-async def run_all(paths: list[Path], provider: str, runs: int, broken: list[str]) -> bool:
-    return all(await asyncio.gather(*(run(path, provider, number, broken) for path in paths for number in range(1, runs + 1))))
+async def run_all(paths: list[Path], provider: str, runs: int, broken: list[str], runbooks: Runbooks) -> bool:
+    return all(await asyncio.gather(*(run(path, provider, number, broken, runbooks) for path in paths for number in range(1, runs + 1))))
 
 
 def main() -> int:
@@ -72,8 +82,11 @@ def main() -> int:
     parser.add_argument("--provider", choices=MODELS, default="openai")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--break", dest="broken", nargs="*", choices=READS, default=[], help="make a specialist's AWS reads fail")
+    parser.add_argument("--knowledge-base", action="store_true", help="search the runbooks in AWS instead of the local files")
+    parser.add_argument("--profile", default="incident-investigator-dev", help="AWS profile for --knowledge-base")
     args = parser.parse_args()
-    return 0 if asyncio.run(run_all(args.recordings, args.provider, args.runs, args.broken)) else 1
+    runbooks = knowledge_base(args.profile) if args.knowledge_base else LocalRunbooks()
+    return 0 if asyncio.run(run_all(args.recordings, args.provider, args.runs, args.broken, runbooks)) else 1
 
 
 if __name__ == "__main__":

@@ -73,7 +73,9 @@ rarely get proof. Say undetermined if nothing really failed, or if two causes st
 - If a report is missing, or the time of a change is unknown, say so in the open questions.
 - Give high confidence only if independent evidence agrees and no other explanation fits.
 
-Use read_evidence to check the facts that your conclusion depends on. Write plainly and without blame. The team only \
+Use read_evidence to check the facts that your conclusion depends on. Decide on the cause first. Then search the runbooks \
+for what to do about it and for how to write a postmortem, and base the follow-ups on them where they fit this incident. \
+Runbooks are general advice, never evidence of what happened. Write plainly and without blame. The team only \
 investigates: suggest follow-ups, and never claim that something was fixed.
 
 {_RULES}"""

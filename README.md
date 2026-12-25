@@ -2,7 +2,7 @@
 
 When a CloudWatch alarm fires, a crew of AI agents investigates it. They read the logs, metrics and recent changes, find the likely root cause and draft a postmortem for an engineer to review. They never change anything themselves.
 
-> **Status: in progress.** The demo app, the investigation tools and the agents work on recorded incidents. Runbooks and hosting are next.
+> **Status: in progress.** The demo app, the investigation tools, the agents and their runbooks work on recorded incidents. Hosting is next.
 
 | Part | State |
 |---|---|
@@ -10,8 +10,8 @@ When a CloudWatch alarm fires, a crew of AI agents investigates it. They read th
 | Demo app with 10 injectable faults and a false alarm | Done |
 | Read-only investigation tools | Done |
 | Agents: log analyst, metrics analyst, change detective, postmortem writer | Done |
-| Runbooks in a Bedrock Knowledge Base | Next |
-| Hosting on AgentCore Runtime, started by the alarm | Planned |
+| Runbooks in a Bedrock Knowledge Base | Done |
+| Hosting on AgentCore Runtime, started by the alarm | Next |
 | Evaluation: how often does the crew find the injected fault? | Planned |
 
 ## How it will work
@@ -80,6 +80,12 @@ First results on three recorded faults, with OpenAI models and three runs each:
 
 The instructions were tuned on these same three recordings, so this shows that the crew works, not how accurate it is. The evaluation will measure that on faults the agents have never seen.
 
+## The runbooks
+
+The writer searches five short runbooks for what to do about an incident: safe ways back, clean-up such as finding orders that were charged but not stored, and prevention. They are general advice, so they don't count as evidence for a cause, and they don't list the injected faults.
+
+There are two sources with the same search tool: a Bedrock Managed Knowledge Base, and the local files for tests. Both return the right runbook first for all 11 test questions.
+
 ## Try it
 
 You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the AWS CLI 2.32 or later. The region is `eu-west-1`.
@@ -107,15 +113,24 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
    uv run --no-project python -m lab prove timeout --rounds 1
    ```
 
-4. Run the crew on a recorded incident. This needs an OpenAI key in `OPENAI_API_KEY` but no AWS account, and costs about $0.10:
+4. Run the crew on a recorded incident. This needs an OpenAI key in `OPENAI_API_KEY` but no AWS account, and costs about $0.16:
 
    ```
    uv run --no-project python -m crew tests/recordings/payment-down.json.gz
    ```
 
-5. Remove the shop and the payment provider:
+5. Optional: put the runbooks into a Knowledge Base, check it, and let the crew search there:
 
    ```
+   uv run --no-project python scripts/deploy_runbooks.py
+   uv run --no-project python scripts/check_runbooks.py
+   uv run --no-project python -m crew tests/recordings/payment-down.json.gz --knowledge-base
+   ```
+
+6. Remove everything except the restricted user. Skip the first command if you skipped step 5:
+
+   ```
+   uv run --no-project python scripts/deploy_runbooks.py --delete
    uv run --no-project python -m lab delete --all
    ```
 
@@ -127,8 +142,10 @@ You need an AWS account, Python 3.12, [uv](https://docs.astral.sh/uv/) and the A
 |---|---|
 | `crew/` | The agents, their tools and checks, and the live and recorded data behind them |
 | `demo_app/` | The orders service |
-| `infra/` | CloudFormation templates for access, the shop and the payment provider |
+| `infra/` | CloudFormation templates for access, the shop, the payment provider and the Knowledge Base |
 | `lab/` | Deploys shops, sends traffic, injects faults and restores the shop |
+| `runbooks/` | What the writer can look up |
+| `scripts/deploy_runbooks.py`, `scripts/check_runbooks.py` | Creates or removes the Knowledge Base, and checks its answers |
 | `scripts/check_models.py` | Checks that Strands can drive the chosen models with tools and structured output |
 | `scripts/check_tools.py` | Breaks a shop in every way and checks what the tools report |
 | `tests/` | Unit tests, and recordings of real faults |

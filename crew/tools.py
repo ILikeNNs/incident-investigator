@@ -13,6 +13,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from typing import Any
 
+from crew.runbooks import Runbooks
 from crew.telemetry import METRICS, LogEvent, Telemetry, redact
 
 MAX_PATTERNS = 25
@@ -21,6 +22,7 @@ MAX_MESSAGE = 1_200
 MAX_LOG_MINUTES = 60
 MAX_MINUTES = 120  # evaluation runs on the same shop are further apart than this
 MAX_VERSIONS = 10
+MAX_PASSAGES = 3
 
 _ROUTINE = ("START RequestId", "END RequestId", "INIT_START")
 _PROBLEM = re.compile(r"\bERROR\b|Status: (error|timeout)|timed out|Traceback", re.IGNORECASE)
@@ -28,8 +30,9 @@ _ID = re.compile(r"\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b")
 
 
 class Toolbox:
-    def __init__(self, telemetry: Telemetry):
+    def __init__(self, telemetry: Telemetry, runbooks: Runbooks | None = None):
         self.telemetry = telemetry
+        self.runbooks = runbooks
         self.evidence: dict[str, dict[str, Any]] = {}
         self._numbers: Counter[str] = Counter()
         self._lock = threading.Lock()
@@ -168,6 +171,21 @@ class Toolbox:
         current = self.telemetry.settings()
         differences = _differences(self.telemetry.template_settings(), current)
         return self._keep("changes", "check_settings", {}, {"differences": differences, "current_settings": current})
+
+    # Runbooks
+
+    def search_runbooks(self, query: str) -> dict:
+        """Search the team's runbooks for how to handle a kind of problem: safe ways back, clean-up and prevention.
+
+        Runbooks are general advice. They say nothing about what happened in this incident.
+
+        Args:
+            query: The problem in a few words, for example "requests are refused before the function starts".
+        """
+        if not query.strip():
+            return {"error": "query must not be empty"}
+        passages = self.runbooks.search(query, MAX_PASSAGES)
+        return self._keep("runbooks", "search_runbooks", {"query": query}, {"passages": passages})
 
     # Shared
 
